@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import tempfile
@@ -260,9 +261,10 @@ class CampaignTest(unittest.TestCase):
         workflow = (
             Path(__file__).resolve().parents[2] / ".github/workflows/go-fuzz.yml"
         ).read_text(encoding="utf-8")
-        self.assertEqual(
-            workflow.count("github/codeql-action/upload-sarif@33d7b85"), 1
-        )
+        self.assertEqual(len(re.findall(
+            r"uses: github/codeql-action/upload-sarif@[0-9a-f]{40} # v\d+\.\d+\.\d+",
+            workflow,
+        )), 1)
         self.assertEqual(
             workflow.count("persist-credentials: false"),
             workflow.count("actions/checkout@"),
