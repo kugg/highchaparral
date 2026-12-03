@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -75,8 +74,8 @@ func ParseBYOK(raw []byte) (BYOKConfig, error) {
 		}
 		values[key] = value
 	}
-	port, err := strconv.Atoi(values["UPSTREAM_PORT"])
-	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != values["UPSTREAM_PORT"] ||
+	port, portOK := parsePort(values["UPSTREAM_PORT"], false)
+	if !portOK ||
 		!ariName.MatchString(values["ARI_USER"]) || !ariPass.MatchString(values["ARI_PASSWORD"]) ||
 		!validHost(values["UPSTREAM_HOST"]) || !validHost(values["UPSTREAM_TLS_NAME"]) ||
 		values["UPSTREAM_HOST"] != values["UPSTREAM_TLS_NAME"] ||
@@ -99,7 +98,7 @@ func ParseBYOK(raw []byte) (BYOKConfig, error) {
 		return empty, reject()
 	}
 	return BYOKConfig{ARIUser: values["ARI_USER"], ARIPassword: values["ARI_PASSWORD"],
-		Host: values["UPSTREAM_HOST"], TLSName: values["UPSTREAM_TLS_NAME"], Port: uint16(port),
+		Host: values["UPSTREAM_HOST"], TLSName: values["UPSTREAM_TLS_NAME"], Port: port,
 		ARIBaseURL: baseURL, BindIPv4: values["SIP_BIND_IPV4"], BindPort: bindPort,
 		ErrorLogPath: values["ERROR_LOG_PATH"],
 		Origins:      [2]string{values["SITE_ORIGIN_LAN"], values["SITE_ORIGIN_WG"]}}, nil

@@ -27,9 +27,17 @@ owner or move its own trust boundary.
 | `--runtime-dir`, `--state-dir`, `--socket-name` | `/run/voip-gateway`, `/var/lib/voip-gateway/byok-v1`, `byok.sock` | Canonical absolute directories with trusted ancestors, owned by effective UID/GID and 0700; socket is a single safe basename with mode 0600. A rootless local test can use private user-owned directories. Never unlink a pre-existing or concurrently replaced socket. |
 | `--pid-file` | empty (supervisor owns PID) | Optional safe basename below the owned runtime directory, distinct from the socket; exclusive 0600 create, fsynced directory, no stale-file deletion on startup. |
 | `ARI_BASE_URL` in the private service/BYOK config | Existing loopback `https://127.0.0.1:8089` for an eight-key legacy file | The **parsed config struct**, not a literal at `asterisk.New`, supplies a numeric 1–65535 port. Scheme and host stay constrained to authenticated `https://127.0.0.1`; neither arbitrary URI nor LAN/WireGuard ARI exposure is permitted. |
-| `UPSTREAM_HOST`, `UPSTREAM_PORT`, `UPSTREAM_USERNAME`, `ARI_USER` | Already strict provider/BYOK config fields | Reviewed SIP destination, 1–65535 port and bounded identities. No real credential in argv or static web assets. |
+| `UPSTREAM_HOST`, `UPSTREAM_PORT`, `UPSTREAM_USERNAME`, `ARI_USER` | Already strict provider/BYOK config fields | Reviewed SIP destination, canonical decimal 1–65535 port and bounded identities. No real credential in argv or static web assets. |
 | `SIP_BIND_IPV4`, `SIP_BIND_PORT` in the private config | Auto-select current IPv4 egress address and ephemeral port 0 | Explicit IPv4 bind and canonical source port 0–65535 are checked before any provider network access. IPv6/routes are never changed. |
 | `ERROR_LOG_PATH` in the private config | empty: fixed-category stderr | Optional absolute file under a process-owned private log directory (e.g. one pre-provisioned for `/var/log/vgw_error.log`); no arbitrary overwrite, symlink or raw SIP/secret logging. |
+
+Port fields in both private config formats, the ARI URL and runtime flags
+share a typed parser: only unsigned canonical decimal text fitting `uint16`
+is accepted. A zero port is valid only for the explicit ephemeral SIP bind;
+upstream, office and ARI ports require 1–65535. Runtime UID/GID selectors
+likewise parse as canonical decimal within the supported 31-bit range before
+assignment. Out-of-range, signed, padded or malformed values fail before any
+narrowing conversion or network/file side effect.
 
 For local offline testing, create an owner-0700 private directory and an
 owner-0600 synthetic config file under a *canonical* absolute path.
