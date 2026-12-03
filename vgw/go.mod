@@ -6,7 +6,7 @@ require (
 	github.com/emiago/diago v0.42.2
 	github.com/emiago/sipgo v1.7.4
 	github.com/gobwas/ws v1.5.0
-	github.com/icholy/digest v1.2.0
+	github.com/icholy/digest v1.2.1
 	github.com/pion/rtp v1.10.6
 )
 
