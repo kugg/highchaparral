@@ -211,6 +211,24 @@ func TestFinalSDPClassifiesAlternateKeyingWithoutRetainingIt(t *testing.T) {
 	}
 }
 
+func TestSDPTransportEvidenceIsAllowlistedBeforeRecording(t *testing.T) {
+	response := &sip.Response{StatusCode: sip.StatusOK}
+	response.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
+	secret := "UNREVIEWED-UPSTREAM-TOKEN"
+	response.SetBody([]byte("v=0\r\nm=audio 4000 " + secret + " 8\r\n"))
+	var result outcome
+	if err := observeMediaResponse("sdes", response, &result); err == nil || result.answerTransport != "other" ||
+		strings.Contains(fmt.Sprint(result), secret) {
+		t.Fatal("unrecognized transport was accepted or retained from final SDP")
+	}
+	response.StatusCode = sip.StatusSessionInProgress
+	result = outcome{}
+	if err := observeMediaResponse("sdes", response, &result); err != nil ||
+		result.provisionalTransport != "other" || strings.Contains(fmt.Sprint(result), secret) {
+		t.Fatal("unrecognized provisional transport was retained")
+	}
+}
+
 func TestDTLSAnswerInspectionRequiresFingerprintAndSetup(t *testing.T) {
 	response := &sip.Response{StatusCode: sip.StatusOK}
 	response.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))

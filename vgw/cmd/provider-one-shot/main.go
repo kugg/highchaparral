@@ -154,6 +154,17 @@ func mediaOfferFor(profile string) (mediaOffer, error) {
 	}
 }
 
+// mediaTransportCategory keeps provider-controlled SDP tokens out of the
+// durable result and logs while preserving the profiles this probe recognizes.
+func mediaTransportCategory(value string) string {
+	switch value {
+	case "RTP/AVP", "RTP/SAVP", "RTP/SAVPF", "UDP/TLS/RTP/SAVP", "UDP/TLS/RTP/SAVPF":
+		return value
+	default:
+		return "other"
+	}
+}
+
 // inspectMediaAnswer returns only fixed capability categories. It never returns
 // raw SDP, inline SDES key material, fingerprints, addresses or SIP headers.
 func inspectMediaAnswer(profile string, response *sip.Response) (outcome, error) {
@@ -169,7 +180,7 @@ func inspectMediaAnswer(profile string, response *sip.Response) (outcome, error)
 		if strings.HasPrefix(line, "m=audio ") {
 			fields := strings.Fields(line)
 			if len(fields) >= 4 {
-				result.answerTransport = fields[2]
+				result.answerTransport = mediaTransportCategory(fields[2])
 			}
 		}
 		if strings.HasPrefix(line, "a=crypto:") {

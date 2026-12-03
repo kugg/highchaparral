@@ -72,11 +72,13 @@ only after the runtime reports the expected secure media mode and decrypted
 PCMA media returns from the negotiated source.
 
 The durable result contains only fixed categories: profile, answer transport,
-keying family, suite category, signaling binding, downgrade rejection and the
-bounded call lifecycle booleans. It never stores SDP, SDES keys, DTLS
+keying family, suite category, signaling binding, downgrade rejection, bounded
+attribute counts and call lifecycle booleans. It never stores SDP, SDES keys, DTLS
 fingerprints, credentials, addresses, headers, target numbers or audio. These
-probes establish provider capability; they do not implement the production VGW
-repair or authorize fallback to plaintext media.
+probes can establish compatibility only for the exact endpoint, client, offer
+and attempt when authenticated media returns. A negative result cannot prove
+provider-wide absence of SRTP or another media-security mechanism. They do
+not implement the production VGW repair or authorize plaintext fallback.
 
 The consumed `srtp-sdes-v1` probe treated an incomplete provisional SDP as a
 final answer and could abort before the provider's final negotiation. It is
@@ -85,3 +87,15 @@ historical evidence, not a provider capability verdict. The separately named
 SDP is recorded only as a safe transport/count observation, while the final
 2xx SDP must carry the accepted SDES profile. Success still additionally
 requires returned media to pass SRTP authentication and decrypt as PCMA.
+
+The later one-use `srtp-sdes-v3-keying-category` attempt observed a final
+`RTP/SAVP` answer with zero SDES crypto attributes, no inline key and no
+DTLS fingerprint or MIKEY. It established no authenticated media and did not
+fall back to plaintext. It also observed no SDP `a=zrtp-hash`; this harness
+does not initiate ZRTP on the media path, and the attribute is optional, so
+that observation is not a ZRTP capability verdict. The result is limited to
+this exact offer, endpoint and attempt. [Eventphone's current EPVPN guidance](https://eventphone.de/doku/epvpn)
+warns that TLS/SRTP may fail in some configurations and says it cannot
+currently investigate those cases. A separate earlier plaintext-profile
+announcement call returned PCMA RTP; the secure-profile attempt returned no
+media and is not evidence of cleartext packets in that attempt.

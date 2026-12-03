@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -394,10 +395,16 @@ class WorkflowTests(unittest.TestCase):
     def test_code_scanning_publication_is_pinned_scoped_and_gated(self):
         workflow = Path(__file__).resolve().parents[1] / "workflows/opengrep.yml"
         text = workflow.read_text(encoding="utf-8")
-        self.assertIn(
-            "github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3",
-            text,
-        )
+        workflows = ("opengrep.yml", "go-fuzz.yml", "codeql.yaml")
+        pins = []
+        for name in workflows:
+            source = (workflow.parent / name).read_text(encoding="utf-8")
+            pins.extend(re.findall(
+                r"uses: github/codeql-action/(?:init|analyze|upload-sarif)@([0-9a-f]{40}) # v(\d+\.\d+\.\d+)",
+                source,
+            ))
+        self.assertEqual(len(pins), 4)
+        self.assertEqual(len(set(pins)), 1)
         self.assertIn("category: opengrep-${{ matrix.scope }}", text)
         self.assertIn("security-events: write", text)
         self.assertEqual(text.count("persist-credentials: false"), 2)
