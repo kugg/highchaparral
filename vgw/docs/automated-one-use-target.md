@@ -53,3 +53,49 @@ was intelligible; no audio was stored. Separate read-only APU
 checks still found zero calls, ARI auth/negative controls, the
 same ATA peer and stopped REGISTER-only `vgw`. Prior Maze BYE
 ambiguity is NOT retroactively resolved by this distinct call.
+
+## Authenticated-media capability probes
+
+The separately named `srtp-sdes-v1` and `srtp-dtls-v1` stages measure
+provider support for two fixed authenticated-media profiles. They inherit an
+already reviewed automated target into distinct owner-private one-use stages;
+they never accept a target from ticket prose or source code. Each stage may be
+prepared once and attempted once. An ambiguous result is evidence and must not
+be retried under the same identity.
+
+The SDES probe requires `RTP/SAVP`, `AES_CM_128_HMAC_SHA1_80` and an inline key
+delivered inside the CA/hostname-verified SIP/TLS session. The DTLS-SRTP probe
+requires `UDP/TLS/RTP/SAVP` or `SAVPF`, a SHA-256 fingerprint and a valid DTLS
+setup role delivered inside that same verified signaling channel. Either probe
+rejects plaintext RTP answers before media is admitted. A capability passes
+only after the runtime reports the expected secure media mode and decrypted
+PCMA media returns from the negotiated source.
+
+The durable result contains only fixed categories: profile, answer transport,
+keying family, suite category, signaling binding, downgrade rejection, bounded
+attribute counts and call lifecycle booleans. It never stores SDP, SDES keys, DTLS
+fingerprints, credentials, addresses, headers, target numbers or audio. These
+probes can establish compatibility only for the exact endpoint, client, offer
+and attempt when authenticated media returns. A negative result cannot prove
+provider-wide absence of SRTP or another media-security mechanism. They do
+not implement the production VGW repair or authorize plaintext fallback.
+
+The consumed `srtp-sdes-v1` probe treated an incomplete provisional SDP as a
+final answer and could abort before the provider's final negotiation. It is
+historical evidence, not a provider capability verdict. The separately named
+`srtp-sdes-v2-final-answer` stage corrects that measurement error: provisional
+SDP is recorded only as a safe transport/count observation, while the final
+2xx SDP must carry the accepted SDES profile. Success still additionally
+requires returned media to pass SRTP authentication and decrypt as PCMA.
+
+The later one-use `srtp-sdes-v3-keying-category` attempt observed a final
+`RTP/SAVP` answer with zero SDES crypto attributes, no inline key and no
+DTLS fingerprint or MIKEY. It established no authenticated media and did not
+fall back to plaintext. It also observed no SDP `a=zrtp-hash`; this harness
+does not initiate ZRTP on the media path, and the attribute is optional, so
+that observation is not a ZRTP capability verdict. The result is limited to
+this exact offer, endpoint and attempt. [Eventphone's current EPVPN guidance](https://eventphone.de/doku/epvpn)
+warns that TLS/SRTP may fail in some configurations and says it cannot
+currently investigate those cases. A separate earlier plaintext-profile
+announcement call returned PCMA RTP; the secure-profile attempt returned no
+media and is not evidence of cleartext packets in that attempt.
