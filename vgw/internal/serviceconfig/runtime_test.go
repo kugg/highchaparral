@@ -129,6 +129,87 @@ func TestPrivateARIAndBindOptionsRejectUnsafeOverrides(t *testing.T) {
 	}
 }
 
+func TestCanonicalTypedPortsAcrossPrivateConfigsAndRuntimeFlags(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		port  uint16
+		valid bool
+	}{
+		{"1", 1, true}, {"65535", 65535, true},
+		{"", 0, false}, {"0", 0, false}, {"65536", 0, false},
+		{"4294967295", 0, false}, {"4294967296", 0, false},
+		{"-1", 0, false}, {"+1", 0, false}, {"01", 0, false},
+		{"0x1", 0, false}, {"1e3", 0, false}, {" 1", 0, false},
+	} {
+		t.Run(fmt.Sprintf("port_%q", tc.value), func(t *testing.T) {
+			service := strings.Replace(fixture, "UPSTREAM_PORT=5071", "UPSTREAM_PORT="+tc.value, 1)
+			parsed, err := Parse([]byte(service))
+			if (err == nil) != tc.valid || (tc.valid && parsed.UpstreamPort != tc.port) {
+				t.Fatal("service port type/format boundary changed")
+			}
+			byok := strings.Replace(syntheticBYOK, "UPSTREAM_PORT=5061", "UPSTREAM_PORT="+tc.value, 1)
+			parsedBYOK, err := ParseBYOK([]byte(byok))
+			if (err == nil) != tc.valid || (tc.valid && parsedBYOK.Port != tc.port) {
+				t.Fatal("BYOK port type/format boundary changed")
+			}
+			for _, config := range []struct {
+				name  string
+				parse func([]byte) error
+			}{
+				{"service bind", func(raw []byte) error { _, err := Parse(raw); return err }},
+				{"BYOK bind", func(raw []byte) error { _, err := ParseBYOK(raw); return err }},
+			} {
+				base := fixture
+				if config.name == "BYOK bind" {
+					base = syntheticBYOK
+				}
+				candidate := base + "SIP_BIND_PORT=" + tc.value + "\n"
+				// An omitted bind selector (not an empty line) keeps the ephemeral default.
+				valid := tc.valid || tc.value == "0"
+				if (config.parse([]byte(candidate)) == nil) != valid {
+					t.Fatalf("%s port type/format boundary changed", config.name)
+				}
+			}
+			flags := flag.NewFlagSet("port", flag.ContinueOnError)
+			flags.SetOutput(io.Discard)
+			selected := BindRuntimeFlags(flags, DefaultRuntimeOptions())
+			if err := flags.Parse([]string{"--office-port=" + tc.value}); err != nil {
+				t.Fatal(err)
+			}
+			options, err := selected.Options()
+			if (err == nil) != tc.valid || (tc.valid && options.OfficePort != tc.port) {
+				t.Fatal("office port type/format boundary changed")
+			}
+			if validARIURL("https://127.0.0.1:"+tc.value) != tc.valid {
+				t.Fatal("ARI URL port type/format boundary changed")
+			}
+			bind, err := parseBindPort(tc.value)
+			bindValid := tc.valid || tc.value == "" || tc.value == "0"
+			if (err == nil) != bindValid || (tc.valid && bind != tc.port) ||
+				((tc.value == "" || tc.value == "0") && bind != 0) {
+				t.Fatal("SIP bind port type/format boundary changed")
+			}
+		})
+	}
+}
+
+func TestCanonicalTypedRuntimeIDs(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"1", true}, {"2147483647", true},
+		{"0", true}, {"2147483648", false}, {"4294967295", false},
+		{"4294967296", false}, {"01", false}, {"+1", false},
+		{"-1", false}, {"1.0", false}, {"", false},
+	} {
+		id, ok := parseID(tc.value)
+		if ok != tc.valid || (ok && strconv.FormatUint(uint64(id), 10) != tc.value) {
+			t.Fatalf("runtime ID type/format boundary changed for %q", tc.value)
+		}
+	}
+}
+
 func TestOwnedPIDAndLogFilesRejectStaleOrUntrustedInput(t *testing.T) {
 	base := privateRoot(t)
 	runtime := filepath.Join(base, "runtime")

@@ -73,7 +73,7 @@ func validARIURL(raw string) bool {
 		u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.String() != raw {
 		return false
 	}
-	port, ok := decimal(u.Port(), 65535)
+	port, ok := parsePort(u.Port(), false)
 	return ok && port > 0
 }
 
@@ -81,11 +81,11 @@ func parseBindPort(value string) (uint16, error) {
 	if value == "" {
 		return 0, nil // existing, kernel-assigned ephemeral source port
 	}
-	port, ok := decimal(value, 65535)
+	port, ok := parsePort(value, true)
 	if !ok {
 		return 0, errors.New("invalid SIP bind port")
 	}
-	return uint16(port), nil
+	return port, nil
 }
 
 // Valid enforces the non-root service identity lower bound: no service
@@ -144,29 +144,48 @@ func BindRuntimeFlags(flags *flag.FlagSet, defaults RuntimeOptions) *RuntimeFlag
 	return result
 }
 
-func decimal(value string, limit uint64) (uint64, bool) {
+// parsePort validates the serialized decimal form and parses directly into
+// its runtime type. Zero is reserved for an explicitly ephemeral bind port.
+func parsePort(value string, allowZero bool) (uint16, bool) {
 	if !decimalID.MatchString(value) {
 		return 0, false
 	}
-	number, err := strconv.ParseUint(value, 10, 32)
-	return number, err == nil && number <= limit && strconv.FormatUint(number, 10) == value
+	number, err := strconv.ParseUint(value, 10, 16)
+	if err != nil || (!allowZero && number == 0) {
+		return 0, false
+	}
+	return uint16(number), true
+}
+
+func parseID(value string) (uint32, bool) {
+	if !decimalID.MatchString(value) {
+		return 0, false
+	}
+	number, err := strconv.ParseUint(value, 10, 31)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(number), true
 }
 
 func (f *RuntimeFlags) OptionsFor(defaultPath string) (RuntimeOptions, error) {
 	if f == nil {
 		return RuntimeOptions{}, errors.New("invalid runtime bootstrap")
 	}
-	uid, uok := decimal(*f.uid, 2147483647)
-	gid, gok := decimal(*f.gid, 2147483647)
-	office, ook := decimal(*f.office, 65535)
+	uid, uok := parseID(*f.uid)
+	gid, gok := parseID(*f.gid)
+	office, ook := parsePort(*f.office, false)
+	if !uok || !gok || !ook {
+		return RuntimeOptions{}, errors.New("invalid runtime bootstrap")
+	}
 	result := f.defaults
-	result.UID, result.GID, result.OfficePort = uint32(uid), uint32(gid), uint16(office)
+	result.UID, result.GID, result.OfficePort = uid, gid, office
 	result.ConfigPath, result.RuntimeDir, result.StateDir = *f.config, *f.run, *f.state
 	if result.ConfigPath == "" {
 		result.ConfigPath = defaultPath
 	}
 	result.SocketName, result.PIDFileName = *f.socket, *f.pid
-	if !uok || !gok || !ook || !result.Valid() {
+	if !result.Valid() {
 		return RuntimeOptions{}, errors.New("invalid runtime bootstrap")
 	}
 	return result, nil

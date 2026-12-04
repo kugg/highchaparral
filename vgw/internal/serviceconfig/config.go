@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 )
@@ -123,8 +122,8 @@ func Parse(raw []byte) (Config, error) {
 		}
 		values[name] = value
 	}
-	port, err := strconv.Atoi(values["UPSTREAM_PORT"])
-	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != values["UPSTREAM_PORT"] ||
+	port, portOK := parsePort(values["UPSTREAM_PORT"], false)
+	if !portOK ||
 		!ariName.MatchString(values["ARI_USER"]) || !ariPass.MatchString(values["ARI_PASSWORD"]) ||
 		!validHost(values["UPSTREAM_HOST"]) || !validHost(values["UPSTREAM_TLS_NAME"]) ||
 		!sipName.MatchString(values["UPSTREAM_USERNAME"]) ||
@@ -157,7 +156,7 @@ func Parse(raw []byte) (Config, error) {
 	result.ARIUser = values["ARI_USER"]
 	result.ARIPassword = values["ARI_PASSWORD"]
 	result.UpstreamHost = values["UPSTREAM_HOST"]
-	result.UpstreamPort = uint16(port)
+	result.UpstreamPort = port
 	result.UpstreamTLSName = values["UPSTREAM_TLS_NAME"]
 	result.UpstreamUsername = values["UPSTREAM_USERNAME"]
 	result.UpstreamPassword = values["UPSTREAM_PASSWORD"]
