@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"example.com/ata/voip-gateway/internal/calls"
@@ -41,17 +42,61 @@ func (s *Session) StartBrowserRelay(ctx context.Context, id string, socket *net.
 	return worker.stop, nil
 }
 
+// StartNollTestRelay connects a single gateway-originated, fixed SPA112
+// channel to locally owned PCMA frame lanes. It does not expose a caller-
+// selected endpoint and must stop before Session.Close removes the bridge.
+type NollMediaStats struct {
+	ToHandset   uint64
+	FromHandset uint64
+}
+
+type NollRelay struct{ worker *relay }
+
+func (r *NollRelay) Counts() NollMediaStats {
+	if r == nil || r.worker == nil {
+		return NollMediaStats{}
+	}
+	return NollMediaStats{ToHandset: r.worker.sent.Load(), FromHandset: r.worker.received.Load()}
+}
+
+func (r *NollRelay) Stop() error {
+	if r == nil || r.worker == nil {
+		return errors.New("Noll media relay unavailable")
+	}
+	return r.worker.stop()
+}
+
+func (s *Session) StartNollTestRelay(ctx context.Context, id string, socket *net.UDPConn,
+	lanes Frames) (*NollRelay, error) {
+	if s == nil || s.client == nil || s.client.app != deskApp ||
+		s.client.endpoint != nollTestEndpoint || !s.targetAttempted || s.LocalPort == 0 {
+		return nil, errors.New("owned Noll test media bridge unavailable")
+	}
+	offered, err := ownedMediaPort(socket)
+	if err != nil || offered != s.offeredPort {
+		return nil, errors.New("owned Noll test media socket changed")
+	}
+	worker, err := startRelay(ctx, id, socket, s.LocalPort, lanes)
+	if err != nil {
+		return nil, errors.New("owned Noll test media relay unavailable")
+	}
+	return &NollRelay{worker: worker}, nil
+}
+
 type relay struct {
 	cancel   context.CancelFunc
 	stopRead func()
 	finished chan struct{}
 	errs     chan error
+	sent     atomic.Uint64
+	received atomic.Uint64
 }
 
 type mediaSource struct {
-	locked   bool
-	ssrc     uint32
-	sequence uint16
+	locked    bool
+	ssrc      uint32
+	sequence  uint16
+	timestamp uint32
 }
 
 // decodeOwnedPCMA treats UDP and RTP as untrusted. The only output is an
@@ -69,11 +114,12 @@ func (s *mediaSource) decodeOwnedPCMA(raw []byte, from *net.UDPAddr, port int) (
 	}
 	if s.locked {
 		delta := uint16(packet.SequenceNumber - s.sequence)
-		if packet.SSRC != s.ssrc || delta == 0 || delta > 50 {
+		if packet.SSRC != s.ssrc || delta == 0 || delta > 50 ||
+			packet.Timestamp-s.timestamp != uint32(delta)*160 {
 			return payload, false
 		}
 	}
-	s.locked, s.ssrc, s.sequence = true, packet.SSRC, packet.SequenceNumber
+	s.locked, s.ssrc, s.sequence, s.timestamp = true, packet.SSRC, packet.SequenceNumber, packet.Timestamp
 	copy(payload[:], packet.Payload)
 	return payload, true
 }
@@ -145,6 +191,7 @@ func startRelay(parent context.Context, id string, socket *net.UDPConn, port int
 					}
 					return
 				}
+				r.sent.Add(1)
 				seq++
 				timestamp += 160
 			}
@@ -176,6 +223,7 @@ func startRelay(parent context.Context, id string, socket *net.UDPConn, port int
 			case <-ctx.Done():
 				return
 			case lanes.ToSIP <- frame:
+				r.received.Add(1)
 			default: // bounded queue; discard late media instead of blocking UDP
 			}
 		}

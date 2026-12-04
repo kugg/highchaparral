@@ -35,6 +35,9 @@ const (
 	endpoint     = "Local/echo@eventphone-gateway-lab/n" // Preserve the Local leg in the ARI bridge.
 	deskApp      = "eventphone-vgw-desk"
 	deskEndpoint = "Local/desk@vgw-owned-ata/n" // New owned context; never use legacy from-ata/from-webrtc.
+	// The bounded Noll test can call only the already registered SPA112 AOR.
+	// It creates no dialplan rule and cannot select a SIP URI from the provider.
+	nollTestEndpoint = "PJSIP/112"
 )
 
 // Target is a closed, local Asterisk endpoint policy. SIP headers, user
@@ -45,6 +48,7 @@ const (
 	LabEcho        Target = iota // historical isolated lab, the default
 	ATADesk                      // requires a separately installed owned APU context
 	BrowserIngress               // accepts only a future owned browser Stasis leg
+	NollTestDesk                 // one-use, fixed AOR; no dynamic provider or caller target
 )
 
 // ErrorCategory is an allowlisted label for local lab diagnostics. Never
@@ -165,6 +169,8 @@ func New(c Config) (*Client, error) {
 		app, target = deskApp, deskEndpoint
 	case BrowserIngress:
 		app, target = browserApp, ""
+	case NollTestDesk:
+		app, target = deskApp, nollTestEndpoint
 	default:
 		return nil, errors.New("unreviewed ARI destination")
 	}

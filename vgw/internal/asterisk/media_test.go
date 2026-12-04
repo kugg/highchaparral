@@ -62,6 +62,33 @@ func FuzzOwnedPCMAReturnPacket(f *testing.F) {
 	})
 }
 
+func TestOwnedPCMATimestampRejectsRegressionAndJumpWithoutPoisoningSource(t *testing.T) {
+	from := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 18000}
+	payload := bytes.Repeat([]byte{0xd5}, 160)
+	first := packetForTest(t, payload, 8, 10)
+	var source mediaSource
+	if _, ok := source.decodeOwnedPCMA(first, from, from.Port); !ok {
+		t.Fatal("first valid PCMA packet refused")
+	}
+	for _, timestamp := range []uint32{1600, 1761, 3200} {
+		var candidate rtp.Packet
+		if candidate.Unmarshal(packetForTest(t, payload, 8, 11)) != nil {
+			t.Fatal("synthetic RTP unavailable")
+		}
+		candidate.Timestamp = timestamp
+		wire, err := candidate.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := source.decodeOwnedPCMA(wire, from, from.Port); ok {
+			t.Fatal("timestamp discontinuity entered owned media lane")
+		}
+	}
+	if _, ok := source.decodeOwnedPCMA(packetForTest(t, payload, 8, 11), from, from.Port); !ok {
+		t.Fatal("one bad packet poisoned the valid media stream")
+	}
+}
+
 func startMockEcho(t *testing.T, ctx context.Context, socket *net.UDPConn, payload []byte) <-chan struct{} {
 	t.Helper()
 	reply := packetForTest(t, payload, 8, 7)

@@ -446,6 +446,70 @@ func TestFixedDeskTargetUsesOwnedContextAndCleansOnlyItsResources(t *testing.T) 
 	}
 }
 
+func TestNollOneUseTargetDialsOnlyRegisteredSPA112AOR(t *testing.T) {
+	if nollTestEndpoint != "PJSIP/112" {
+		t.Fatal("Noll test target drifted from fixed SPA112 AOR")
+	}
+	rtp := ownedRTP(t)
+	peer := ownedRTP(t)
+	m := startARI(t, peer.LocalAddr().(*net.UDPAddr).Port)
+	m.wantApp, m.wantEndpoint = deskApp, nollTestEndpoint
+	c := m.clientWithTarget(t, NollTestDesk)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	s, err := c.Start(ctx, localID, rtp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromProvider := make(chan calls.AudioFrame, 1)
+	toProvider := make(chan calls.AudioFrame, 1)
+	lanes := Frames{FromSIP: fromProvider, ToSIP: toProvider}
+	if _, err := s.StartBrowserRelay(ctx, localID, rtp, lanes); err == nil {
+		t.Fatal("office target accepted browser-only relay")
+	}
+	if _, err := s.StartNollTestRelay(ctx, localID, ownedRTP(t), lanes); err == nil {
+		t.Fatal("changed local media socket accepted")
+	}
+	relay, err := s.StartNollTestRelay(ctx, localID, rtp, lanes)
+	if err != nil || relay == nil {
+		t.Fatal("fixed SPA112 test media relay unavailable")
+	}
+	frame := calls.AudioFrame{ID: localID}
+	for i := range frame.Payload {
+		frame.Payload[i] = 0xd5
+	}
+	fromProvider <- frame
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	var packet [513]byte
+	n, _, err := peer.ReadFromUDP(packet[:])
+	if err != nil || n != 172 {
+		t.Fatal("fixed SPA112 test did not transmit an RTP packet")
+	}
+	if _, err := peer.WriteToUDP(packetForTest(t, frame.Payload[:], 8, 1), rtp.LocalAddr().(*net.UDPAddr)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-toProvider:
+		if got != frame {
+			t.Fatal("Noll relay changed the owned PCMA payload")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("fixed SPA112 test did not receive return RTP")
+	}
+	if err := relay.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if stats := relay.Counts(); stats.ToHandset != 1 || stats.FromHandset != 1 {
+		t.Fatalf("Noll relay counted forwarded frames rather than actual RTP: %+v", stats)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if c.endpoint != nollTestEndpoint || c.app != deskApp {
+		t.Fatal("test target selected an unreviewed ARI endpoint")
+	}
+}
+
 func TestReadOnlyBridgeMemberClassNeverTrustsRemoteChannelID(t *testing.T) {
 	m := startARI(t, 20000)
 	c := m.client(t)

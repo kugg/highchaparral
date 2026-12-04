@@ -14,7 +14,7 @@ import (
 // This inventory fence complements behavioral TLS checks. Adding a caller
 // requires an explicit inventory update and provisioned trust, never a lab bypass.
 func TestAllARICallersProvideExplicitPeerIdentity(t *testing.T) {
-	expected := map[string]int{"cmd/vgw/byok.go": 1, "cmd/ari-browser-probe/main.go": 1, "cmd/ari-probe/main.go": 1, "cmd/ari-media-probe/main.go": 1, "cmd/local-ari-lab/main.go": 1}
+	expected := map[string]int{"cmd/vgw/byok.go": 1, "cmd/noll-one-shot/main.go": 1, "cmd/ari-browser-probe/main.go": 1, "cmd/ari-probe/main.go": 1, "cmd/ari-media-probe/main.go": 1, "cmd/local-ari-lab/main.go": 1}
 	root := filepath.Join("..", "..")
 	seen := map[string]int{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
