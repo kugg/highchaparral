@@ -172,6 +172,7 @@
       "fences": [
         "VGW-FENCE-RESERVATION",
         "VGW-FENCE-COORDINATOR",
+        "VGW-FENCE-PROVIDER-TERMINATION",
         "VGW-FENCE-INTENT"
       ]
     },
@@ -202,6 +203,13 @@
       "fences": [
         "VGW-FENCE-IDENTITY"
       ]
+    },
+    {
+      "id": "VGW-HANDSET-ATTEMPT-001",
+      "statement": "A handset diagnostic spends one durable, unexpired approval bound to the provisioned endpoints and directory before it performs call signaling.",
+      "preserves": ["One explicitly staged attempt remains callable."],
+      "bug_classes": ["replayed-authorization", "non-atomic-reservation"],
+      "fences": ["VGW-FENCE-HANDSET-ATTEMPT", "VGW-FENCE-ARI-CALLERS"]
     },
     {
       "id": "VGW-SOFTPHONE-REG-001",
@@ -360,6 +368,49 @@
             "repository": "kugg/highchaparral",
             "ref": "d1bdbeadbcbd8ea542c4fc5588a462c830c360f3",
             "path": "vgw/internal/provider/leg_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "VGW-FENCE-PROVIDER-TERMINATION",
+      "kind": "hard",
+      "mechanism": "test",
+      "check": "vgw-provider-termination",
+      "controls": [
+        {
+          "path": "internal/provider/termination_test.go",
+          "selector": "func TestPeerByeSuppressesLocalByeButMustFinishItsReply(",
+          "introduced": {
+            "repository": "kugg/highchaparral",
+            "ref": "ee43fa7143b22777e983c0c7cdb21d0ecc42da75",
+            "path": "vgw/internal/provider/termination_test.go"
+          }
+        },
+        {
+          "path": "internal/provider/leg_test.go",
+          "selector": "func TestProviderCanSettleAfterPeerInitiatedBye(",
+          "introduced": {
+            "repository": "kugg/highchaparral",
+            "ref": "ee43fa7143b22777e983c0c7cdb21d0ecc42da75",
+            "path": "vgw/internal/provider/leg_test.go"
+          }
+        }
+      ]
+    },
+    {
+      "id": "VGW-FENCE-HANDSET-ATTEMPT",
+      "kind": "hard",
+      "mechanism": "test",
+      "check": "vgw-handset-attempt",
+      "controls": [
+        {
+          "path": "internal/handsetcheck/attempt_test.go",
+          "selector": "func TestCompetingAttemptsHaveOneDurableWinner(",
+          "introduced": {
+            "repository": "kugg/highchaparral",
+            "ref": "ee43fa7143b22777e983c0c7cdb21d0ecc42da75",
+            "path": "vgw/internal/handsetcheck/attempt_test.go"
           }
         }
       ]
