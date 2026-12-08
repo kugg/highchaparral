@@ -29,6 +29,12 @@ import (
 )
 
 func syntheticProvider(t *testing.T) (Profile, *atomic.Int32, *atomic.Int32) {
+	return syntheticProviderWithAnswer(t, func(_ *diago.DialogServerSession, dm *diago.DialogMedia) {
+		_ = dm.Echo()
+	})
+}
+
+func syntheticProviderWithAnswer(t *testing.T, afterAnswer func(*diago.DialogServerSession, *diago.DialogMedia)) (Profile, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -106,7 +112,7 @@ func syntheticProvider(t *testing.T) (Profile, *atomic.Int32, *atomic.Int32) {
 			return
 		}
 		if dm, err := dialog.Answer(diago.AnswerOptions{}); err == nil {
-			_ = dm.Echo()
+			afterAnswer(dialog, dm)
 		}
 	}); err != nil {
 		t.Fatal(err)
@@ -114,6 +120,42 @@ func syntheticProvider(t *testing.T) (Profile, *atomic.Int32, *atomic.Int32) {
 	t.Cleanup(func() { cancel(); ua.Close() })
 	return Profile{Host: "localhost", TLSName: "localhost", Port: port,
 		BindIPv4: "127.0.0.1", Roots: roots, allowLoopback: true}, registered, unregistered
+}
+
+func TestProviderCanSettleAfterPeerInitiatedBye(t *testing.T) {
+	answered := make(chan struct{})
+	peerResult := make(chan error, 1)
+	profile, registered, unregistered := syntheticProviderWithAnswer(t, func(d *diago.DialogServerSession, _ *diago.DialogMedia) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		select {
+		case <-answered:
+			peerResult <- d.Hangup(ctx)
+		case <-ctx.Done():
+			peerResult <- ctx.Err()
+		}
+	})
+	profile.OnAnswer = func(context.Context) error { close(answered); return nil }
+	peerEnded := false
+	profile.OnPeerBye = func() { peerEnded = true }
+	var phases []byok.Milestone
+	profile.OnMilestone = func(m byok.Milestone) error { phases = append(phases, m); return nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	creds := byok.Credentials{Identity: "synthetic", Password: []byte("only-for-tests"), Target: "1234"}
+	settled, err := Call(ctx, profile, creds, strings.Repeat("a", 32), make(chan calls.AudioFrame), make(chan calls.AudioFrame))
+	if err != nil || !settled || registered.Load() != 1 || unregistered.Load() != 1 ||
+		!peerEnded || !slices.Contains(phases, byok.ByeOK) || !slices.Contains(phases, byok.UnregisterOK) {
+		t.Fatalf("peer termination wasn't confirmed: settled=%t err=%v phases=%v", settled, err, phases)
+	}
+	select {
+	case err := <-peerResult:
+		if err != nil {
+			t.Fatal("peer did not receive BYE confirmation")
+		}
+	case <-ctx.Done():
+		t.Fatal("peer did not finish its BYE transaction")
+	}
 }
 
 func TestBYOKProviderBridgesOwnedPCMAAndConfirmsTeardown(t *testing.T) {

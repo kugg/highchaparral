@@ -32,11 +32,36 @@ type Profile struct {
 	OnAnswer func(context.Context) error
 	// Fixed-category, fsynced progress; never passes upstream data or secrets.
 	OnMilestone func(byok.Milestone) error
+	// OnPeerBye reports that the exact dialog's peer BYE was answered.
+	// The connector still must finish local cleanup and unregister.
+	OnPeerBye func()
 	// Only same-package synthetic tests can permit localhost SDP/TLS.
 	allowLoopback bool
 }
 
 func refuse() error { return errors.New("provider BYOK call unavailable or ambiguous") }
+
+var (
+	errDialogEnd  = errors.New("provider dialog termination unconfirmed")
+	errUnregister = errors.New("provider unregister unconfirmed")
+	errMedia      = errors.New("provider media incomplete")
+)
+
+// FailureCategory returns fixed categories. Never serialize a SIP library error.
+func FailureCategory(err error) string {
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, errDialogEnd):
+		return "dialog-end-unconfirmed"
+	case errors.Is(err, errUnregister):
+		return "unregister-unconfirmed"
+	case errors.Is(err, errMedia):
+		return "media-incomplete"
+	default:
+		return "call-unconfirmed"
+	}
+}
 
 // inviteFailureMilestone extracts ONLY an allowlisted numeric response from
 // typed sipgo errors. Never call err.Error(): a SIP Reason can contain
@@ -79,6 +104,24 @@ func inviteFailureMilestone(err error) byok.Milestone {
 	return byok.InviteOtherError
 }
 
+// Validate checks the profile and dial authority without accessing the network.
+func Validate(p Profile, c byok.Credentials) error {
+	if p.Roots == nil || p.Port < 1 || p.Port > 65535 || p.BindPort < 0 || p.BindPort > 65535 || p.Host == "" || p.TLSName == "" ||
+		net.ParseIP(p.BindIPv4).To4() == nil ||
+		!regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`).MatchString(c.Identity) ||
+		!regexp.MustCompile(`^[0-9]{2,5}$`).MatchString(c.Target) || len(c.Password) == 0 || len(c.Password) > 256 ||
+		(!p.allowLoopback && (p.Host != "hg.eventphone.de" || p.TLSName != p.Host ||
+			net.ParseIP(p.BindIPv4).IsLoopback())) {
+		return refuse()
+	}
+	for _, b := range c.Password {
+		if b < '!' || b > '~' {
+			return refuse()
+		}
+	}
+	return nil
+}
+
 // Call makes at most one REGISTER and one authenticated INVITE. It routes
 // only owned 160-byte PCMA frames, never SIP/SDP/RTP headers, to/from ARI.
 // settled is true only when BYE, unregister and local media cleanup succeed;
@@ -86,19 +129,9 @@ func inviteFailureMilestone(err error) byok.Milestone {
 // BYOK Store. No error contains an upstream header, credential or number.
 func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 	fromARI <-chan calls.AudioFrame, toARI chan<- calls.AudioFrame) (settled bool, err error) {
-	if p.Roots == nil || p.Port < 1 || p.Port > 65535 || p.BindPort < 0 || p.BindPort > 65535 || p.Host == "" || p.TLSName == "" ||
-		net.ParseIP(p.BindIPv4).To4() == nil || fromARI == nil || toARI == nil ||
-		!regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(callID) ||
-		!regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`).MatchString(c.Identity) ||
-		!regexp.MustCompile(`^[0-9]{2,5}$`).MatchString(c.Target) || len(c.Password) == 0 || len(c.Password) > 256 ||
-		(!p.allowLoopback && (p.Host != "hg.eventphone.de" || p.TLSName != p.Host ||
-			net.ParseIP(p.BindIPv4).IsLoopback())) {
+	if Validate(p, c) != nil || ctx.Err() != nil || fromARI == nil || toARI == nil ||
+		!regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(callID) {
 		return false, refuse()
-	}
-	for _, b := range c.Password {
-		if b < '!' || b > '~' {
-			return false, refuse()
-		}
 	}
 	mark := func(step byok.Milestone) bool {
 		return p.OnMilestone == nil || p.OnMilestone(step) == nil
@@ -115,10 +148,24 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 		return false, refuse()
 	}
 	defer ua.Close()
-	dg := diago.NewDiago(ua, diago.WithTransport(diago.Transport{
+	server, e := sipgo.NewServer(ua, sipgo.WithServerLogger(safesip.Logger))
+	if e != nil {
+		return false, refuse()
+	}
+	ending := newTermination()
+	defer ending.end()
+	dg := diago.NewDiago(ua, diago.WithServer(server), diago.WithTransport(diago.Transport{
 		Transport: "tls", BindHost: p.BindIPv4, BindPort: p.BindPort,
 	}), diago.WithMediaConfig(diago.MediaConfig{Codecs: []media.Codec{media.CodecAudioAlaw}}),
 		diago.WithLogger(safesip.Logger))
+	server.OnBye(ending.onBye)
+	// This is an outbound-only leg with a fixed negotiated media contract.
+	// Ignore attempts to create or reroute dialogs on the client TLS flow.
+	for _, method := range []sip.RequestMethod{sip.INVITE, sip.REFER} {
+		server.OnRequest(method, func(req *sip.Request, tx sip.ServerTransaction) {
+			_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusMethodNotAllowed, "Method not allowed", nil))
+		})
+	}
 	uri := sip.Uri{Scheme: "sips", User: c.Identity, Host: p.Host, Port: p.Port}
 	uri.UriParams = sip.NewParams()
 	uri.UriParams.Add("transport", "tls")
@@ -158,7 +205,11 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 		}
 		settled = err == nil && byeOK && unregisterOK && mediaOK && milestonesOK
 		if !settled {
-			err = refuse()
+			if !unregisterOK {
+				err = errors.Join(errUnregister, err)
+			} else if err == nil {
+				err = refuse()
+			}
 		}
 	}()
 	if !mark(byok.RegisterOK) {
@@ -172,9 +223,21 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 		cancelInvite()
 		return false, refuse()
 	}
-	call, med, e := dg.Invite(inviteCtx, to, diago.InviteOptions{
-		Transport: "tls", Username: c.Identity, Password: password,
-	})
+	call, e := dg.NewDialog(to, diago.NewDialogOptions{Transport: "tls"})
+	if e != nil {
+		cancelInvite()
+		_ = mark(byok.InviteRefused)
+		return false, refuse()
+	}
+	defer call.Close()
+	med, e := call.Invite(inviteCtx, diago.InviteClientOptions{Username: c.Identity, Password: password})
+	if e == nil && (med == nil || call.InviteResponse == nil) {
+		e = refuse()
+	}
+	if e == nil {
+		ending.bind(identity(call.InviteResponse, false)) // before ACK can trigger a peer BYE
+		e = call.Ack(inviteCtx)
+	}
 	cancelInvite()
 	if e != nil {
 		_ = mark(inviteFailureMilestone(e))
@@ -186,17 +249,27 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 			milestonesOK = false
 		}
 		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		byeOK = call.Hangup(stop) == nil
+		confirmed, peerEnded := ending.settle(stop, func(active context.Context) bool {
+			// Hangup may return nil when no BYE was exchanged. Require
+			// the confirmed dialog to make the successful end transition.
+			return call.LoadState() == sip.DialogStateConfirmed && call.Hangup(active) == nil &&
+				call.LoadState() == sip.DialogStateEnded && context.Cause(call.Context()) == context.Canceled
+		})
+		byeOK = confirmed
 		cancel()
 		if call.Close() != nil {
 			byeOK = false
 		}
 		if byeOK {
+			if peerEnded && p.OnPeerBye != nil {
+				p.OnPeerBye()
+			}
 			if !mark(byok.ByeOK) {
 				milestonesOK = false
 			}
 		} else {
 			_ = mark(byok.ByeRefused)
+			err = errors.Join(errDialogEnd, err)
 		}
 	}()
 	if !mark(byok.InviteAnswered) {
@@ -220,20 +293,35 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 	if e != nil {
 		return false, refuse()
 	}
-	if p.OnAnswer != nil && p.OnAnswer(ctx) != nil {
+	answerCtx, cancelAnswer := context.WithCancel(ctx)
+	stopAnswer := context.AfterFunc(ending.ending, cancelAnswer)
+	answerOK := ending.ending.Err() == nil && (p.OnAnswer == nil || p.OnAnswer(answerCtx) == nil)
+	stopAnswer()
+	cancelAnswer()
+	if !answerOK {
 		_ = mark(byok.BrowserRefused)
 		return false, refuse()
 	}
 	if !mark(byok.BrowserAnswered) {
 		return false, refuse()
 	}
-	readDone := make(chan error, 1)
+	rtpCtx, stopRTP := context.WithCancel(ctx)
+	readDone := make(chan struct{})
+	defer func() {
+		stopRTP()
+		_ = session.StopRTP(1, 0) // wake the sole reader before dialog teardown
+		select {
+		case <-readDone:
+		case <-time.After(time.Second):
+			err = errors.Join(errMedia, err)
+		}
+	}()
 	go func() {
+		defer close(readDone)
 		var buf [2048]byte
-		for ctx.Err() == nil {
+		for rtpCtx.Err() == nil {
 			n, readErr := reader.Read(buf[:])
 			if readErr != nil {
-				readDone <- refuse()
 				return
 			}
 			from, ok := session.ReadRTPFromAddr.(*net.UDPAddr)
@@ -246,7 +334,7 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 			copy(frame.Payload[:], buf[:n])
 			select {
 			case toARI <- frame:
-			case <-ctx.Done():
+			case <-rtpCtx.Done():
 				return
 			default: // never block provider RTP on a slow browser
 			}
@@ -257,10 +345,17 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 		case <-ctx.Done():
 			mediaOK = true // caller may hang up after fully owned cleanup
 			return false, nil
+		case <-ending.ending.Done():
+			mediaOK = true // the deferred fence waits for the actual reply
+			return false, nil
 		case <-call.Context().Done():
-			return false, refuse() // remote BYE state requires separate confirmation
+			return false, errDialogEnd // a library context alone is not a peer BYE
 		case <-readDone:
-			return false, refuse()
+			if ctx.Err() == nil {
+				return false, errMedia
+			}
+			mediaOK = true
+			return false, nil
 		case frame, ok := <-fromARI:
 			if !ok {
 				mediaOK = true
@@ -269,8 +364,11 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 			if frame.ID != callID {
 				continue
 			}
+			if session.StopRTP(2, 250*time.Millisecond) != nil {
+				return false, errMedia
+			}
 			if n, writeErr := writer.Write(frame.Payload[:]); writeErr != nil || n != len(frame.Payload) {
-				return false, refuse()
+				return false, errMedia
 			}
 		}
 	}
