@@ -196,7 +196,7 @@ func readProtected(path string, uid, gid uint32, max int) ([]byte, error) {
 	if (!rootManaged && !selfManaged) || entry.Size() > int64(max) {
 		return nil, reject()
 	}
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, reject()
 	}
@@ -210,7 +210,9 @@ func readProtected(path string, uid, gid uint32, max int) ([]byte, error) {
 		return nil, reject()
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, int64(max)+1))
-	if err != nil || len(raw) > max {
+	after, statErr := file.Stat()
+	if err != nil || statErr != nil || len(raw) > max || int64(len(raw)) != opened.Size() ||
+		after.Size() != opened.Size() || !after.ModTime().Equal(opened.ModTime()) {
 		return nil, reject()
 	}
 	return raw, nil

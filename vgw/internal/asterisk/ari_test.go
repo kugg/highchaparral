@@ -117,6 +117,51 @@ func (m *mockARI) clientWithTarget(t *testing.T, target Target) *Client {
 	return c
 }
 
+func TestHandsetCheckUsesOnlyProvisionedLocalAOR(t *testing.T) {
+	socket := ownedRTP(t)
+	m := startARI(t, ownedRTP(t).LocalAddr().(*net.UDPAddr).Port)
+	const aor = "52"
+	m.wantApp, m.wantEndpoint = handsetApp, "PJSIP/"+aor
+	config := Config{BaseURL: m.server.URL, PeerCertificate: m.server.Certificate(), Username: "lab", Password: "only-for-tests", Timeout: time.Second}
+	for _, value := range []string{"", "Local/echo", "52@invalid", "52\r\nInjected: yes", "0123456789012"} {
+		if _, err := NewHandsetCheck(config, value); err == nil {
+			t.Fatal("foreign or malformed handset route accepted")
+		}
+	}
+	c, err := NewHandsetCheck(config, aor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	session, err := c.Start(ctx, localID, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for _, state := range []string{"Ring", "Ringing", "Dialing", "Up", "Busy"} {
+		m.mu.Lock()
+		m.targetState = state
+		m.mu.Unlock()
+		got, err := session.TargetStatusClass(ctx)
+		switch state {
+		case "Up":
+			if err != nil || got != "up-stasis" {
+				t.Fatal("owned handset answer not recognized")
+			}
+		case "Busy":
+			if err == nil {
+				t.Fatal("busy handset admitted as a live call")
+			}
+		default:
+			if err != nil || got != "ringing-stasis" {
+				t.Fatal("normal handset ringing treated as an error")
+			}
+		}
+	}
+}
+
 func (m *mockARI) handle(w http.ResponseWriter, r *http.Request) {
 	user, pass, ok := r.BasicAuth()
 	if !ok || user != "lab" || pass != "only-for-tests" {

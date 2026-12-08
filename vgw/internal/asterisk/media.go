@@ -7,10 +7,12 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"example.com/ata/voip-gateway/internal/calls"
 	"github.com/pion/rtp"
+	"github.com/zaf/g711"
 )
 
 // Frames is the only media crossing the M2/M4 boundary: locally owned PCMA
@@ -41,11 +43,57 @@ func (s *Session) StartBrowserRelay(ctx context.Context, id string, socket *net.
 	return worker.stop, nil
 }
 
+// HandsetStats are observations at the loopback ExternalMedia boundary.
+type HandsetStats struct {
+	ToBridge     uint64 `json:"to_bridge_rtp"`
+	FromBridge   uint64 `json:"from_bridge_rtp"`
+	SignalFrames uint64 `json:"to_bridge_signal_frames"`
+}
+
+type HandsetRelay struct{ worker *relay }
+
+func (r *HandsetRelay) Stop() error { return r.worker.stop() }
+
+func (r *HandsetRelay) Counts() HandsetStats {
+	return HandsetStats{r.worker.sent.Load(), r.worker.received.Load(), r.worker.sentSignal.Load()}
+}
+
+func (s *Session) StartHandsetRelay(ctx context.Context, id string, socket *net.UDPConn, lanes Frames) (*HandsetRelay, error) {
+	port, err := ownedMediaPort(socket)
+	if err != nil || s == nil || s.client == nil || s.client.app != handsetApp || !s.targetAttempted || port != s.offeredPort {
+		return nil, errors.New("owned handset media unavailable")
+	}
+	stats := new(relayStats)
+	worker, err := startOwnedRelay(ctx, id, socket, s.LocalPort, lanes, stats)
+	if err != nil {
+		return nil, err
+	}
+	return &HandsetRelay{worker}, nil
+}
+
+type relayStats struct {
+	sent, received, sentSignal atomic.Uint64
+}
+
 type relay struct {
-	cancel   context.CancelFunc
-	stopRead func()
-	finished chan struct{}
-	errs     chan error
+	cancel      context.CancelFunc
+	stopRead    func()
+	finished    chan struct{}
+	errs        chan error
+	*relayStats // nil for existing callers that do not measure signal
+}
+
+// Signal energy ignores idle PCM and constant offsets without recording or
+// changing the fixed PCMA frames. It does not infer speech or audibility.
+func pcmaHasSignal(payload [160]byte) bool {
+	const floor, samples int64 = 256, 160
+	var sum, squares int64
+	for _, encoded := range payload {
+		sample := int64(g711.DecodeAlawFrame(encoded))
+		sum += sample
+		squares += sample * sample
+	}
+	return samples*squares-sum*sum >= samples*samples*floor*floor
 }
 
 type mediaSource struct {
@@ -98,6 +146,10 @@ func (r *relay) stop() error {
 }
 
 func startRelay(parent context.Context, id string, socket *net.UDPConn, port int, lanes Frames) (*relay, error) {
+	return startOwnedRelay(parent, id, socket, port, lanes, nil)
+}
+
+func startOwnedRelay(parent context.Context, id string, socket *net.UDPConn, port int, lanes Frames, stats *relayStats) (*relay, error) {
 	if !localCallID(id) || port < 1 || port > 65535 || socket == nil ||
 		lanes.FromSIP == nil || lanes.ToSIP == nil {
 		return nil, errors.New("ARI media relay unavailable")
@@ -111,7 +163,7 @@ func startRelay(parent context.Context, id string, socket *net.UDPConn, port int
 	}
 	ctx, cancel := context.WithCancel(parent)
 	r := &relay{cancel: cancel, errs: make(chan error, 2), finished: make(chan struct{}),
-		stopRead: func() { _ = socket.SetReadDeadline(time.Now()) }}
+		stopRead: func() { _ = socket.SetReadDeadline(time.Now()) }, relayStats: stats}
 	peer := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -145,6 +197,12 @@ func startRelay(parent context.Context, id string, socket *net.UDPConn, port int
 					}
 					return
 				}
+				if stats != nil {
+					stats.sent.Add(1)
+					if pcmaHasSignal(frame.Payload) {
+						stats.sentSignal.Add(1)
+					}
+				}
 				seq++
 				timestamp += 160
 			}
@@ -176,6 +234,9 @@ func startRelay(parent context.Context, id string, socket *net.UDPConn, port int
 			case <-ctx.Done():
 				return
 			case lanes.ToSIP <- frame:
+				if stats != nil {
+					stats.received.Add(1)
+				}
 			default: // bounded queue; discard late media instead of blocking UDP
 			}
 		}

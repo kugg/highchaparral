@@ -35,6 +35,7 @@ const (
 	endpoint     = "Local/echo@eventphone-gateway-lab/n" // Preserve the Local leg in the ARI bridge.
 	deskApp      = "eventphone-vgw-desk"
 	deskEndpoint = "Local/desk@vgw-owned-ata/n" // New owned context; never use legacy from-ata/from-webrtc.
+	handsetApp   = "vgw-handset-check"
 )
 
 // Target is a closed, local Asterisk endpoint policy. SIP headers, user
@@ -168,6 +169,21 @@ func New(c Config) (*Client, error) {
 	default:
 		return nil, errors.New("unreviewed ARI destination")
 	}
+	return newClient(c, app, target)
+}
+
+var handsetAOR = regexp.MustCompile(`^[0-9]{2,12}$`)
+
+// NewHandsetCheck uses an operator-provisioned numeric local PJSIP AOR. It
+// cannot dial a URI, use a remote ARI peer or change existing application routes.
+func NewHandsetCheck(c Config, aor string) (*Client, error) {
+	if c.Target != LabEcho || !handsetAOR.MatchString(aor) {
+		return nil, errors.New("invalid handset check target")
+	}
+	return newClient(c, handsetApp, "PJSIP/"+aor)
+}
+
+func newClient(c Config, app, target string) (*Client, error) {
 	scheme, wsScheme := "https", "wss"
 	u, err := url.Parse(c.BaseURL)
 	if err != nil || u.Scheme != scheme || u.Hostname() != "127.0.0.1" ||
@@ -958,10 +974,14 @@ func (s *Session) BridgeMemberClass(ctx context.Context) (string, error) {
 	}
 }
 
-// TargetStatusClass reads only the fixed Local channel owned by this ARI
+// TargetStatusClass reads only the target channel owned by this ARI
 // session. Callers receive a small enum, never untrusted channel metadata.
 func (s *Session) TargetStatusClass(ctx context.Context) (string, error) {
 	code, body, err := s.client.request(ctx, http.MethodGet, "/channels/"+s.target, nil)
+	direct := s.client.app == handsetApp && s.targetAttempted
+	if direct && err == nil && code == http.StatusNotFound {
+		return "gone", nil
+	}
 	if err != nil || code != http.StatusOK {
 		return "", errors.New("ARI local target status unavailable")
 	}
@@ -972,13 +992,22 @@ func (s *Session) TargetStatusClass(ctx context.Context) (string, error) {
 			AppName string `json:"app_name"`
 		} `json:"dialplan"`
 	}
-	if json.Unmarshal(body, &reply) != nil || reply.ID != s.target ||
-		(reply.State != "Up" && reply.State != "Down") || len(reply.Dialplan.AppName) > 64 {
+	if json.Unmarshal(body, &reply) != nil || reply.ID != s.target || len(reply.Dialplan.AppName) > 64 {
 		return "", errors.New("ARI local target status invalid")
 	}
-	state := "down"
-	if reply.State == "Up" {
+	var state string
+	switch reply.State {
+	case "Up":
 		state = "up"
+	case "Down":
+		state = "down"
+	case "Dialing", "Ring", "Ringing":
+		if !direct {
+			return "", errors.New("ARI local target status invalid")
+		}
+		state = "ringing"
+	default:
+		return "", errors.New("ARI local target status invalid")
 	}
 	app := "other"
 	if reply.Dialplan.AppName == "Stasis" {

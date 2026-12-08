@@ -14,7 +14,7 @@ import (
 // This inventory fence complements behavioral TLS checks. Adding a caller
 // requires an explicit inventory update and provisioned trust, never a lab bypass.
 func TestAllARICallersProvideExplicitPeerIdentity(t *testing.T) {
-	expected := map[string]int{"cmd/vgw/byok.go": 1, "cmd/ari-browser-probe/main.go": 1, "cmd/ari-probe/main.go": 1, "cmd/ari-media-probe/main.go": 1, "cmd/local-ari-lab/main.go": 1}
+	expected := map[string]int{"cmd/vgw/byok.go": 1, "cmd/ari-browser-probe/main.go": 1, "cmd/ari-probe/main.go": 1, "cmd/ari-media-probe/main.go": 1, "cmd/local-ari-lab/main.go": 1, "cmd/handset-check/main.go": 1}
 	root := filepath.Join("..", "..")
 	seen := map[string]int{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -64,13 +64,13 @@ func TestAllARICallersProvideExplicitPeerIdentity(t *testing.T) {
 			if s.Sel.Name == "NewLoopbackLab" {
 				t.Error("plaintext lab exception is forbidden")
 			}
-			if s.Sel.Name != "New" {
+			if s.Sel.Name != "New" && s.Sel.Name != "NewHandsetCheck" {
 				return true
 			}
 			rel, _ := filepath.Rel(root, path)
 			seen[filepath.ToSlash(rel)]++
 			hasPeer := false
-			if len(call.Args) == 1 {
+			if len(call.Args) > 0 {
 				if literal, ok := call.Args[0].(*ast.CompositeLit); ok {
 					for _, e := range literal.Elts {
 						kv, ok := e.(*ast.KeyValueExpr)
