@@ -4,7 +4,8 @@ go 1.26
 
 require (
 	github.com/emiago/diago v0.42.2
-	github.com/emiago/sipgo v1.7.4
+	github.com/emiago/dtls/v3 v3.0.0-20260122183559-8b8d23e359c0
+	github.com/emiago/sipgo v1.7.5
 	github.com/gobwas/ws v1.5.0
 	github.com/icholy/digest v1.2.1
 	github.com/pion/rtp v1.10.6
@@ -12,7 +13,6 @@ require (
 )
 
 require (
-	github.com/emiago/dtls/v3 v3.0.0-20260122183559-8b8d23e359c0 // indirect
 	github.com/go-audio/riff v1.0.0 // indirect
 	github.com/gobwas/httphead v0.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
