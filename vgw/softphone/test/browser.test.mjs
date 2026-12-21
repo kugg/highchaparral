@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,21 +13,46 @@ const available = existsSync(chrome) && existsSync(bundled);
 const required = process.env.SOFTPHONE_REQUIRE_BROWSER === "1";
 const skip = !required && !available;
 
-async function pageWithSIP(context, enabled = false, registrationFailures = 0) {
+// Serve the real DOM, but never let markup select executable code. Install the
+// policy before parsing, including for inline handlers and external scripts.
+async function fixturePage(context, body, reserve) {
+  const url = "https://127.0.0.1/softphone/";
+  const nonce = randomBytes(24).toString("base64");
   const page = await context.newPage();
-  const body = source("index.html").replace(/<script[^>]*><\/script>/g, "").replace(/<link[^>]*>/g, "");
-  await page.goto("https://127.0.0.1/softphone/"); // fulfilled by local test route
-  await page.setContent(body);
-  await page.addScriptTag({ path: bundled });
+  await context.route("**/*", (route) => {
+    const request = route.request();
+    if (request.url() === url && request.resourceType() === "document" && request.method() === "GET") {
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body, headers: {
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'`
+      } });
+    }
+    if (reserve && request.url() === "https://127.0.0.1/cgi-bin/vgw" && request.method() === "POST")
+      return reserve(route);
+    return route.abort();
+  });
+  await page.goto(url);
+  const load = (file) => page.evaluate(({ nonce, code }) => {
+    const script = document.createElement("script");
+    script.nonce = nonce;
+    script.textContent = code;
+    document.head.append(script);
+    script.remove();
+  }, { nonce, code: source(file) });
+  return { page, load };
+}
+
+async function pageWithSIP(context, { reserve, registrationFailures = 0 } = {}) {
+  const { page, load } = await fixturePage(context, source("index.html"), reserve);
+  await load("vendor/sip.min.js");
   assert.equal(await page.evaluate(() => typeof SIP.UserAgent), "function");
-  await page.addScriptTag({ content: source("config.js") });
-  if (enabled) await page.evaluate(() => {
+  await load("config.js");
+  if (reserve) await page.evaluate(() => {
     window.WEBRTC_CONFIG = { ...window.WEBRTC_CONFIG, eventphoneEnabled: true };
   });
-  await page.addScriptTag({ content: source("dial.js") });
-  await page.addScriptTag({ content: source("byok.js") });
-  await page.addScriptTag({ content: `(() => {
-    window.__seen = { calls: [], headers: [], agents: [], registrationFailures: ${registrationFailures} };
+  await load("dial.js");
+  await load("byok.js");
+  await page.evaluate((registrationFailures) => {
+    window.__seen = { calls: [], headers: [], agents: [], registrationFailures };
     const listeners = () => ({ callback: null, addListener(f) { this.callback = f; } });
     class UA {
       static makeURI(s) { return s; }
@@ -55,10 +81,24 @@ async function pageWithSIP(context, enabled = false, registrationFailures = 0) {
     window.SIP = { UserAgent: UA, Registerer, Inviter,
       SessionState: { Establishing: 'Establishing', Established: 'Established', Terminated: 'Terminated' },
       RegistererState: { Registered: 'Registered', Unregistered: 'Unregistered' } };
-  })();` });
-  await page.addScriptTag({ content: source("app.js") });
+  }, registrationFailures);
+  await load("app.js");
   return page;
 }
+
+test("fixture markup is inert while harness scripts run", { skip }, async () => {
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  try {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const { page, load } = await fixturePage(context, `<!doctype html><title>fixture</title>
+      <script>document.title = 'inline'</script>
+      <button onclick="document.title = 'handler'">test</button>`);
+    await page.locator("button").click();
+    assert.equal(await page.title(), "fixture");
+    await load("config.js");
+    assert.equal(await page.evaluate(() => WEBRTC_CONFIG.sipDomain), "127.0.0.1");
+  } finally { await browser.close(); }
+});
 
 test("failed REGISTER stops the agent and permits an explicit retry", { skip }, async () => {
   assert.ok(available, "required Chrome and SIP.js bundle unavailable");
@@ -66,10 +106,7 @@ test("failed REGISTER stops the agent and permits an explicit retry", { skip }, 
     args: ["--disable-background-networking", "--no-first-run"] });
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
-    await context.route("**/*", (route) => route.request().url() === "https://127.0.0.1/softphone/"
-      ? route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>test</title>" })
-      : route.abort());
-    const page = await pageWithSIP(context, false, 1);
+    const page = await pageWithSIP(context, { registrationFailures: 1 });
     await page.locator("#sip-user").fill("180");
     await page.locator("#sip-password").fill("synthetic-pbx-only");
     await page.locator("#connect").click();
@@ -91,9 +128,6 @@ test("failed start cleans up before manual retry", { skip }, async () => {
     args: ["--disable-background-networking", "--no-first-run"] });
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
-    await context.route("**/*", (route) => route.request().url() === "https://127.0.0.1/softphone/"
-      ? route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" })
-      : route.abort());
     const page = await pageWithSIP(context);
     await page.evaluate(() => { SIP.UserAgent.prototype.start = async () => { throw Error("synthetic start failure"); }; });
     await page.locator("#sip-user").fill("180");
@@ -111,10 +145,7 @@ test("uncertain stop does not admit a second credential-bearing agent", { skip }
     args: ["--disable-background-networking", "--no-first-run"] });
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
-    await context.route("**/*", (route) => route.request().url() === "https://127.0.0.1/softphone/"
-      ? route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" })
-      : route.abort());
-    const page = await pageWithSIP(context, false, 1);
+    const page = await pageWithSIP(context, { registrationFailures: 1 });
     await page.evaluate(() => { SIP.UserAgent.prototype.stop = async () => { throw Error("synthetic stop failure"); }; });
     await page.locator("#sip-user").fill("180");
     await page.locator("#connect").click();
@@ -131,9 +162,6 @@ test("built page connects to PBX and places a numeric extension call", { skip },
     args: ["--disable-background-networking", "--no-first-run"] });
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
-    await context.route("**/*", (route) => route.request().url() === "https://127.0.0.1/softphone/"
-      ? route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>test</title>" })
-      : route.abort());
     const page = await pageWithSIP(context);
     assert.equal(await page.locator('option[value="eventphone"]').isDisabled(), true);
     await page.locator("#sip-user").fill("180");
@@ -159,19 +187,13 @@ test("BYOK keeps provider password out of SIP and ignores injected server respon
     args: ["--disable-background-networking", "--no-first-run"] });
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
-    await context.route("**/*", (route) => {
-      const url = route.request().url();
-      if (url === "https://127.0.0.1/softphone/")
-        return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" });
-      if (url === "https://127.0.0.1/cgi-bin/vgw") {
-        seen.push(route.request().postDataJSON());
-        if (refuse) return route.fulfill({ status: 400, contentType: "application/json",
-          body: '{"message":"Authorization: synthetic-password\\r\\nX-Log: forged"}' });
-        return route.fulfill({ status: 201, contentType: "application/json", body: '{"reserved":true}' });
-      }
-      return route.abort();
-    });
-    const page = await pageWithSIP(context, true);
+    const reserve = (route) => {
+      seen.push(route.request().postDataJSON());
+      if (refuse) return route.fulfill({ status: 400, contentType: "application/json",
+        body: '{"message":"Authorization: synthetic-password\\r\\nX-Log: forged"}' });
+      return route.fulfill({ status: 201, contentType: "application/json", body: '{"reserved":true}' });
+    };
+    const page = await pageWithSIP(context, { reserve });
     await page.locator("#sip-user").fill("180");
     await page.locator("#connect").click();
     await page.waitForFunction(() => document.querySelector("#status")?.textContent === "Available");
