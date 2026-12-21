@@ -38,6 +38,7 @@ MODULES = (
 )
 DOCUMENTS = (Path("/usr/share/doc/vgw/README.md"), Path("/usr/share/doc/vgw/THIRD-PARTY-NOTICES"))
 IDENTITY_FILES = tuple(Path("/etc") / name for name in ("passwd", "group", "shadow", "gshadow"))
+FIXTURE_FS = Path("/dev/shm")
 
 
 def require(condition, reason):
@@ -83,11 +84,12 @@ def install(kind):
         command("opkg", "install", str(asset))
     require(hashlib.sha256(BIN.read_bytes()).hexdigest() == manifest["linux_amd64_binary_sha256"],
             "installed binary differs from the release")
-    info = BIN.stat()
-    require(not BIN.is_symlink() and info.st_uid == info.st_gid == 0 and stat.S_IMODE(info.st_mode) == 0o755,
-            "unexpected installed binary metadata")
-    require(all(path.is_file() and not path.is_symlink() and path.stat().st_size for path in DOCUMENTS),
-            "package notices are missing")
+    for path in (BIN, *DOCUMENTS):
+        info = path.lstat()
+        mode = 0o755 if path == BIN else 0o644
+        require(stat.S_ISREG(info.st_mode) and info.st_size > 0 and info.st_uid == info.st_gid == 0
+                and stat.S_IMODE(info.st_mode) == mode,
+                f"unexpected {path.name} metadata: uid={info.st_uid} gid={info.st_gid} mode={info.st_mode:o}")
     require(DOCUMENTS[0].read_bytes().endswith(Path("/vgw-license").read_bytes()), "VGW license missing from package")
     notices = DOCUMENTS[1].read_bytes()
     require(b"Mozilla Public License Version 2.0" in notices and
@@ -120,9 +122,14 @@ def stop(proc):
 
 
 def write(path, text, owner):
-    path.write_text(text, encoding="ascii")
-    os.chmod(path, 0o600)
-    os.chown(path, owner, owner)
+    # Keep the test configuration on the container's private tmpfs. Set
+    # restrictive permissions at creation, before writing any bytes.
+    require(path.is_relative_to(FIXTURE_FS), "fixture outside private memory filesystem")
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(text.encode("ascii"))
+        stream.flush()
+        os.fchown(stream.fileno(), owner, owner)
 
 
 def ari_get(tls, cert_der, auth=None):
@@ -155,7 +162,7 @@ def byok_post(sock, origin):
 
 
 def smoke(kind, root):
-    root.chmod(0o755)
+    root.chmod(0o711)
     for child, owner in (("conf", UID), ("state", UID), ("run", UID), ("pbx", PBX_UID), ("pbx-data", PBX_UID)):
         path = root / child
         path.mkdir(mode=0o700)
@@ -268,7 +275,11 @@ def main():
     require(identities() == baseline, "package installation changed a system identity file")
     command(ASTERISK, "-V")
     print(ssl.OPENSSL_VERSION, flush=True)
-    with tempfile.TemporaryDirectory(prefix="vgw-smoke-") as temp:
+    # ARI and VGW both require a config file. Avoid leaving the synthetic
+    # credentials, TLS key or logs in any writable Docker image layer.
+    require(any(row.split()[4] == str(FIXTURE_FS) and " - tmpfs " in row
+                for row in Path("/proc/self/mountinfo").read_text().splitlines()), "private tmpfs required")
+    with tempfile.TemporaryDirectory(prefix="vgw-smoke-", dir=FIXTURE_FS) as temp:
         smoke(a.format, Path(temp))
     remove = {"deb": ["dpkg", "-r", "vgw"], "apk": ["apk", "--no-network", "del", "vgw"],
               "ipk": ["opkg", "remove", "vgw"]}

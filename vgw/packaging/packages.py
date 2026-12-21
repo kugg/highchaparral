@@ -101,6 +101,21 @@ def archive_as_root(root, argv, env):
     run(*fakeroot, "/bin/sh", "-ec", 'chown -R 0:0 "$1"; shift; exec "$@"', "sh", str(root), *argv, env=env)
 
 
+def apk_identity_root(work, root):
+    # mkpkg records names, not numeric IDs. The ImageBuilder tool can see
+    # the real runner IDs even under fakeroot. Map just the builder's IDs
+    # to the target root account, outside both the payload and the output.
+    uid, gid = os.geteuid(), os.getegid()
+    for path in (root, *root.rglob("*")):
+        info = path.lstat()
+        if (info.st_uid, info.st_gid) != (uid, gid):
+            raise ValueError("Unexpected APK staging owner")
+    identities = work / "apk-identities"
+    stage_file(identities / "etc/passwd", f"root:*:{uid}:{gid}::/:/bin/false\n".encode("ascii"))
+    stage_file(identities / "etc/group", f"root:*:{gid}:\n".encode("ascii"))
+    return identities
+
+
 def write_notices(binary, root, env):
     # Attribute only dependencies actually linked into the executable. No
     # source archives or module caches are placed in either package.
@@ -204,11 +219,12 @@ def build(output, inputs, tag):
         run("openssl", "pkey", "-in", str(key), "-pubout", "-out", str(output / key_name))
         for path in (root, *root.rglob("*")):
             os.utime(path, (int(epoch), int(epoch)))
-        archive_as_root(root, (
-            str(apk), "mkpkg", "--sign-key", str(key), "--info", "name:vgw", "--info", f"version:{version}-r1",
+        identities = apk_identity_root(work, root)
+        run(str(apk), "--root", str(identities), "mkpkg", "--sign-key", str(key),
+            "--info", "name:vgw", "--info", f"version:{version}-r1",
             "--info", "arch:x86_64", "--info", f"description:{DESCRIPTION}", "--info", "origin:vgw",
             "--info", "depends:ca-bundle", "--info", f"url:{HOMEPAGE}", "--files", str(root),
-            "--output", str(output / apk_name)), env)
+            "--output", str(output / apk_name), env=env)
     for name in assets(version):
         if not (output / name).is_file() or not (output / name).stat().st_size:
             raise ValueError("Expected package asset missing")
