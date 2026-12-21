@@ -35,4 +35,7 @@ same committed bytes. Noll is the intended production promotion target,
 but the gate deliberately refuses deployment while full Eventphone/media
 and Noll-specific owner/rollback preconditions remain unverified.
 
+The [VGW binary release runbook](vgw/packaging/README.md) covers the Debian
+and OpenWrt packages, scheduled dependency checks, and Asterisk build inputs.
+
 See [VGW testing notes](vgw/DEFENSEFACTORY-TESTING.md) for host commands, known snapshot limitations and safe scope. The full local factory workspace is `~/devel/defensefactory`; reusable skills are installed from its `skills/` directory.

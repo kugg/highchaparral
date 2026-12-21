@@ -1,0 +1,18 @@
+{
+  "track": 20,
+  "version": "20.22.0",
+  "sha256": "ca4a5cbfa0e8b4fa683ae6aa8302769244b6208f1cc466e6025f89457df418e5",
+  "numeric_only_source_sha256": "340a1bb8c6e86c08dfe222d5cf282719e75b0215ac851876acef9dfcf6b6aac7",
+  "bundled": {
+    "pjproject": {
+      "version": "2.17",
+      "commit": "4d3b9cfdf9fe4f68d3674191707415faceec0ec6",
+      "sha256": "04b2eb1f0f01aa0ad1945b167171843448a51aa6b7c3e806496d434f13a112b7"
+    },
+    "jansson": {
+      "version": "2.15.1",
+      "commit": "52e2f32de1b11e40844bb007749a327862f75275",
+      "sha256": "f9aa4b3ec8496fee69db94f06f3d76fd4a26b012ee9bf1e917078c2cd2841881"
+    }
+  }
+}

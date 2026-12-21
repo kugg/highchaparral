@@ -1,0 +1,203 @@
+name: VGW packages and deployment tests
+
+on:
+  push:
+    tags: ['vgw-v*']
+    branches: [main]
+    paths: ['vgw/**', '.github/workflows/vgw-release.yml']
+  pull_request:
+    paths: ['vgw/**', '.github/workflows/vgw-release.yml']
+  schedule:
+    - cron: '19 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: vgw-packages-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      GOTOOLCHAIN: local
+    outputs:
+      commit: ${{ steps.build.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: vgw/packaging/go-version
+          cache-dependency-path: vgw/go.sum
+      - name: Install native packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fakeroot zstd
+      - name: Verify VGW and the packaging contracts
+        working-directory: vgw
+        run: |
+          go mod verify
+          go vet -mod=readonly ./...
+          go test -mod=readonly -race -count=1 -timeout=120s ./...
+          go run -mod=readonly ./cmd/literalcheck --check
+          python3 -B -m unittest discover -s packaging -p 'test_*.py'
+      - name: Build one executable and all three binary packages
+        id: build
+        working-directory: vgw
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          args=()
+          if [[ -n "$TAG" ]]; then args=(--tag "$TAG"); fi
+          python3 -B packaging/packages.py --build --output "$RUNNER_TEMP/vgw-packages" \
+            --inputs "$RUNNER_TEMP/package-inputs" "${args[@]}"
+          printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vgw-packages
+          path: ${{ runner.temp }}/vgw-packages
+          if-no-files-found: error
+
+  deployment:
+    name: ${{ matrix.name }} package deployment
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Debian Bookworm, format: deb }
+          - { name: OpenWrt 25.12, format: apk }
+          - { name: OpenWrt 24.10, format: ipk }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: vgw-packages
+          path: ${{ runner.temp }}/vgw-packages
+      - name: Prepare disposable runtime with upstream dependencies
+        working-directory: vgw/packaging
+        env:
+          FORMAT: ${{ matrix.format }}
+          FOLLOW: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [[ "$FORMAT" == deb ]]; then
+            track=pinned
+            if [[ "$FOLLOW" == true ]]; then track=current; fi
+            docker build --platform linux/amd64 --progress=plain --build-arg "ASTERISK_TRACK=$track" \
+              --tag vgw-canary-runtime -f debian-asterisk.Dockerfile .
+          else
+            args=()
+            if [[ "$FOLLOW" == true ]]; then args=(--follow-upstream); fi
+            python3 -B openwrt_rootfs.py --format "$FORMAT" --output "$RUNNER_TEMP/openwrt-rootfs.tar.gz" "${args[@]}"
+            docker import --platform linux/amd64 "$RUNNER_TEMP/openwrt-rootfs.tar.gz" vgw-canary-openwrt:base
+            docker build --platform linux/amd64 --progress=plain --build-arg "FORMAT=$FORMAT" \
+              --tag vgw-canary-runtime -f openwrt.Dockerfile .
+          fi
+      - name: Install, start, verify and remove the exact package on loopback
+        env:
+          FORMAT: ${{ matrix.format }}
+        run: |
+          (cd "$RUNNER_TEMP/vgw-packages" && sha256sum --strict -c SHA256SUMS)
+          docker run --rm --platform linux/amd64 --network=none --pull=never \
+            --cap-drop=NET_RAW --security-opt=no-new-privileges \
+            --mount "type=bind,src=$RUNNER_TEMP/vgw-packages,dst=/payload,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/vgw/LICENSE,dst=/vgw-license,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/vgw/packaging/deploy-smoke.py,dst=/ci-smoke.py,readonly" \
+            vgw-canary-runtime /usr/bin/python3 -I -B /ci-smoke.py "$FORMAT"
+
+  publish:
+    needs: [packages, deployment]
+    if: >-
+      github.repository == 'kugg/highchaparral' && github.event_name == 'push' &&
+      github.ref_type == 'tag' && startsWith(github.ref_name, 'vgw-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: vgw-packages
+          path: dist
+      - name: Require only the matching tag's verified binary assets
+        working-directory: dist
+        env:
+          TAG: ${{ github.ref_name }}
+          BUILT_COMMIT: ${{ needs.packages.outputs.commit }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+          tag = os.environ['TAG']
+          n = r'(?:0|[1-9][0-9]{0,5})'
+          match = re.fullmatch(rf'vgw-v({n}\.{n}\.{n})', tag)
+          assert match and match[1] != '0.0.0'
+          version = match[1]
+          names = {f'vgw_{version}-1_amd64.deb', f'vgw_{version}-r1_x86_64.ipk',
+                   f'vgw-{version}-r1.apk', 'vgw-release.pem'}
+          expected = names | {'release.json', 'SHA256SUMS'}
+          files = list(Path('.').iterdir())
+          assert {path.name for path in files} == expected
+          assert all(path.is_file() and not path.is_symlink() for path in files)
+          public_key = Path('vgw-release.pem').read_bytes()
+          assert re.fullmatch(rb'-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]+-----END PUBLIC KEY-----\n', public_key)
+          manifest = json.loads(Path('release.json').read_text(encoding='ascii'))
+          assert manifest['schema'] == 1 and manifest['tag'] == tag and manifest['version'] == version
+          assert re.fullmatch('[a-f0-9]{40}', os.environ['BUILT_COMMIT'])
+          assert manifest['commit'] == os.environ['BUILT_COMMIT'] and set(manifest['files']) == names
+          assert re.fullmatch('[a-f0-9]{64}', manifest['linux_amd64_binary_sha256'])
+          rows = Path('SHA256SUMS').read_text(encoding='ascii').splitlines()
+          assert len(rows) == len(expected) - 1
+          assert all(re.fullmatch(r'[a-f0-9]{64}  [A-Za-z0-9._-]+', row) for row in rows)
+          sums = {row[66:]: row[:64] for row in rows}
+          assert set(sums) == expected - {'SHA256SUMS'}
+          assert all(sums[name] == manifest['files'][name] for name in names)
+          for name, expected_digest in sums.items():
+              with Path(name).open('rb') as stream:
+                  assert hashlib.file_digest(stream, 'sha256').hexdigest() == expected_digest
+          PY
+      - name: Confirm the tag still points at the tested commit before attesting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          BUILT_COMMIT: ${{ needs.packages.outputs.commit }}
+        run: |
+          test "$GITHUB_SHA" = "$BUILT_COMMIT"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" = "$BUILT_COMMIT"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$BUILT_COMMIT...main" --jq .merge_base_commit.sha)" = "$BUILT_COMMIT"
+      - uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+        with:
+          subject-path: dist/*
+      - name: Publish the existing tag with packages, key, and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          BUILT_COMMIT: ${{ needs.packages.outputs.commit }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$BUILT_COMMIT...main" --jq .merge_base_commit.sha)" = "$BUILT_COMMIT"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" = "$BUILT_COMMIT"
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "VGW ${TAG#vgw-v}" "$TAG" dist/* --notes-file - <<EOF
+          Linux/amd64 packages for Debian Bookworm (.deb), OpenWrt 25.12 (.apk) and OpenWrt 24.10 (.ipk).
+          All three install the same VGW executable and notices. Configure a non-root service separately.
+
+          [Verification and installation](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/vgw/packaging/README.md) · [MIT license](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/vgw/LICENSE)
+
+          Authenticate the package, checksums and APK public key with GitHub attestations before installation. Dependency license texts and source links are included in THIRD-PARTY-NOTICES.
+          EOF
