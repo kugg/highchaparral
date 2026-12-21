@@ -1,11 +1,9 @@
 # Daily dependency update PRs for each managed ecosystem in this repo.
 #
-# Safety model: Dependabot only OPENS pull requests. Nothing is merged
-# automatically. Every update PR must pass the existing test suites
-# (vgw-standalone.yml, vgw-softphone.yml) and the security gate
-# (dependency-audit.yml: govulncheck + npm audit) before a
-# human reviews it. Major-version bumps arrive as their own PRs; minor and
-# patch bumps are grouped per ecosystem to keep the daily volume down.
+# dependabot-merge.yml merges signed, unmodified Dependabot updates only
+# after full-go-suite and browser-source pass on the current head. A failed
+# build or stale branch gets one rebase request per main revision. Use a
+# draft to hold a PR. The separate vulnerability audit runs daily on main.
 version: 2
 updates:
   # Go module (VGW gateway)

@@ -1,0 +1,48 @@
+name: Dependabot build gate
+
+on:
+  workflow_run:
+    workflows: [VGW standalone Go tests, VGW browser softphone]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Recheck an existing Dependabot PR number
+        required: true
+        type: number
+
+permissions: {}
+
+jobs:
+  merge:
+    if: >-
+      github.repository == 'kugg/highchaparral' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+        github.event.workflow_run.pull_requests[0].number))
+    concurrency:
+      group: dependabot-merge-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+      contents: write
+      pull-requests: write
+    steps:
+      # workflow_run is privileged. Only load the helper from trusted main;
+      # never check out the PR, run its code or consume its artifacts/caches.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts/dependabot_merge.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Evaluate the current PR head against main's build requirements
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+          RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: python3 -I .github/scripts/dependabot_merge.py
