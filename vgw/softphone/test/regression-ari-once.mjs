@@ -2,7 +2,7 @@
 // No provider password, raw SIP/SDP, exception text, audio or automatic redial.
 // Called explicitly by the owner-pinned regression runner; not an npm page test.
 import { createHash, X509Certificate } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
+import { constants, open } from "node:fs/promises";
 import { createServer } from "node:https";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -11,11 +11,34 @@ const FILE = fileURLToPath(import.meta.url);
 const hash = (body) => createHash("sha256").update(body).digest("hex");
 let phase = "inputs";
 
-async function bounded(path, max) {
-  const info = await lstat(path);
-  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size < 1 || info.size > max)
-    throw Error("regression input changed");
-  return readFile(path);
+// The runner owns the mount roots. Pin each leaf once, including on the
+// second intent read. A FIFO must not block open before we can reject it.
+export async function bounded(path, max) {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
+  if (!O_NOFOLLOW || !O_NONBLOCK) throw Error("unsupported regression input flags");
+  const file = await open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    const before = await file.stat({ bigint: true });
+    if (!before.isFile() || before.nlink !== 1n || before.size < 1n || before.size > max)
+      throw Error("invalid regression input");
+    // Bound the actual read even if the file grows. One extra byte detects
+    // overflow; a short read is not necessarily EOF.
+    const size = Number(before.size);
+    const bytes = Buffer.alloc(size + 1);
+    let used = 0;
+    while (used <= size) {
+      const { bytesRead } = await file.read(bytes, used, bytes.length - used, used);
+      if (!bytesRead) break;
+      used += bytesRead;
+    }
+    const after = await file.stat({ bigint: true });
+    if (used !== size || after.size !== before.size || after.nlink !== 1n ||
+        after.ctimeNs !== before.ctimeNs || after.mtimeNs !== before.mtimeNs)
+      throw Error("regression input changed");
+    return bytes.subarray(0, size);
+  } finally {
+    await file.close();
+  }
 }
 
 async function record() {
@@ -137,8 +160,10 @@ async function run() {
   }
 }
 
-if (process.argv.length === 2) console.log("DRY RUN: isolated synthetic browser call; no Docker or SIP");
-else if (process.argv.length === 3 && process.argv[2] === "--run") {
-  try { const category = await run(); console.log("BROWSER_RESULT phase=" + phase + " category=" + category); }
-  catch { console.log("BROWSER_RESULT phase=" + phase + " category=BROWSER_PREPARE_REFUSED"); process.exitCode = 2; }
-} else { console.log("BROWSER_ARGUMENT_REFUSED"); process.exitCode = 2; }
+if (process.argv[1] === FILE) {
+  if (process.argv.length === 2) console.log("DRY RUN: isolated synthetic browser call; no Docker or SIP");
+  else if (process.argv.length === 3 && process.argv[2] === "--run") {
+    try { const category = await run(); console.log("BROWSER_RESULT phase=" + phase + " category=" + category); }
+    catch { console.log("BROWSER_RESULT phase=" + phase + " category=BROWSER_PREPARE_REFUSED"); process.exitCode = 2; }
+  } else { console.log("BROWSER_ARGUMENT_REFUSED"); process.exitCode = 2; }
+}
