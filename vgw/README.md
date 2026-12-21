@@ -1,5 +1,9 @@
 # voip-gateway (`vgw`): provider-neutral gateway source
 
+VGW's original code is [MIT licensed](LICENSE). Third-party components retain
+their own licenses. For Debian/OpenWrt binary packages, verification and the
+Asterisk build, see the [release runbook](packaging/README.md).
+
 The maintained module/service identity is **voip-gateway**, abbreviated
 `vgw`. Current `cmd/gateway` is still an isolated loopback-only prototype;
 new `cmd/vgw` has default DRY RUN, fixed service-path

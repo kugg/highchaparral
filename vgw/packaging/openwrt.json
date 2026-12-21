@@ -1,0 +1,26 @@
+{
+  "imagebuilder": {
+    "release": "25.12.7",
+    "file": "openwrt-imagebuilder-25.12.7-x86-64.Linux-x86_64.tar.zst",
+    "sha256": "84464235e60b2da69131508881e353946ec9d4d9c2003cd5bad32094c69e271c"
+  },
+  "ipkg_build": {
+    "commit": "0b795ce79e23b553aa184080c390f9ce92a2b6d4",
+    "sha256": "60714afe9b93fd0d3ecfd2fcef7839928b1a99e826ae30e2e3c0e24f1efde474"
+  },
+  "release_key": {
+    "commit": "6b42a5c8b7dc049b899869b2a1b94daf69ceb2f5",
+    "file": "0x1D53D1877742E911.asc",
+    "sha256": "334d8760642bf986e87ffa4eef3860df11941c38241956a9ebc6d90f8ab6f9a3"
+  },
+  "rootfs": {
+    "apk": {
+      "release": "25.12.7",
+      "sha256": "abfb7f4c6d9bd0be7da610ae4eff3918a64c8c4373e9128d653adc27535e8651"
+    },
+    "ipk": {
+      "release": "24.10.8",
+      "sha256": "6c94190246a54088e3984fc0c4cbbb518972abb2b10a28e30a0c41554eea8b9d"
+    }
+  }
+}
