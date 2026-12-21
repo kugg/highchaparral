@@ -46,6 +46,15 @@
     {
       "id": "failed-registration-lifecycle",
       "definition": "A failed browser SIP registration retains a credential-bearing agent or prevents safe manual retry."
+    },
+    {
+      "id": "fixture-markup-authority",
+      "definition": "Fixture markup implicitly selects script execution in the test browser."
+    },
+    {
+      "id": "fixture-input-rebinding",
+      "definition": "Fixture bytes are read through a name or size that can change after validation.",
+      "cwe": "CWE-367"
     }
   ],
   "claims": [
@@ -224,9 +233,57 @@
         "VGW-FENCE-SOFTPHONE-REG",
         "VGW-FENCE-INTENT"
       ]
+    },
+    {
+      "id": "VGW-FIXTURE-SCRIPTS-001",
+      "statement": "Only scripts selected by the softphone harness may execute in its browser fixture.",
+      "preserves": ["The real page DOM works with the bundled client and synthetic SIP peer."],
+      "bug_classes": ["fixture-markup-authority"],
+      "fences": ["VGW-FENCE-FIXTURE-SCRIPTS"]
+    },
+    {
+      "id": "VGW-FIXTURE-INPUT-001",
+      "statement": "Each ARI browser fixture read validates and consumes one bounded regular file descriptor under the runner-owned mounts, rejecting links and observed changes.",
+      "preserves": ["Each phase can load a new, valid intent file and exact-limit inputs."],
+      "bug_classes": ["fixture-input-rebinding"],
+      "fences": ["VGW-FENCE-FIXTURE-INPUT"]
     }
   ],
   "fences": [
+    {
+      "id": "VGW-FENCE-FIXTURE-SCRIPTS",
+      "kind": "hard",
+      "mechanism": "test",
+      "check": "vgw-softphone-fixture-scripts",
+      "controls": [
+        {
+          "path": "softphone/test/browser.test.mjs",
+          "selector": "test(\"fixture markup is inert while harness scripts run\"",
+          "introduced": {
+            "repository": "kugg/highchaparral",
+            "ref": "e93d1315e973e45d49115d3bcd3aeb9e773a6748",
+            "path": "vgw/softphone/test/browser.test.mjs"
+          }
+        }
+      ]
+    },
+    {
+      "id": "VGW-FENCE-FIXTURE-INPUT",
+      "kind": "hard",
+      "mechanism": "test",
+      "check": "vgw-softphone-fixture-input",
+      "controls": [
+        {
+          "path": "softphone/test/regression-input.test.mjs",
+          "selector": "test(\"bounded input rejects replacement between validation and read\"",
+          "introduced": {
+            "repository": "kugg/highchaparral",
+            "ref": "e93d1315e973e45d49115d3bcd3aeb9e773a6748",
+            "path": "vgw/softphone/test/regression-input.test.mjs"
+          }
+        }
+      ]
+    },
     {
       "id": "VGW-FENCE-ARI-TRANSPORT",
       "kind": "hard",
