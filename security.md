@@ -26,7 +26,29 @@ Protect provider credentials and credit, local credentials, registration binding
 
 In the browser path, Asterisk handles local signaling and WebRTC. VGW checks the ARI peer, event and one-use reservation before creating a provider call. Removing Asterisk removes that source of call identity and that admission path. The direct listener takes responsibility for parsing local SIP, maintaining bindings, admitting dialogs and controlling media destinations.
 
-The experiment uses a separate local password, Digest MD5 with qop auth, a single-use challenge and a lease of at most 60 seconds. A captured exchange permits offline password guessing. Use a unique random local password. INVITE checks the active lease, source IP and port, and From user. It has no independent challenge. A spoofed or compromised endpoint could occupy the echo slot. **Never connect that check alone to a billable route.**
+### Direct listener policy in PR #133
+
+VGW applies one policy to every peer. It does not detect the hardware model. REGISTER requires a separate local password and Digest MD5 with qop auth. VGW issues single-use challenges and limits leases to 60 seconds. Use a unique random password because captured exchanges allow offline guessing.
+
+For echo calls VGW checks the lease, source IP and port, and From user. INVITE has no independent challenge. A spoofed or compromised endpoint could occupy the echo slot. **These checks do not authorize a billable call.** The current listener accepts only its narrow PCMA offer format. A device that cannot meet these requirements may fail to register or carry audio.
+
+### Device evidence
+
+Record model, hardware revision, firmware, configuration and peer together. A result applies only to the tested combination.
+
+| Device | Available evidence | What remains unknown |
+| --- | --- | --- |
+| Cisco ATA 186 | [One isolated bench](https://github.com/kugg/ATA-tools#readme) with SIP 3.1(0) and a specific profile demonstrated registration, ringing and two-way RTP with Asterisk. | Direct VGW Digest, renewal, Contact formatting and PCMA negotiation still need a device test. |
+| Cisco ATA 188 | [Cisco setup guidance](https://github.com/kugg/ATA-tools/blob/main/docs/getting-started.md) covers both 186 and 188. | Verify firmware, provisioning controls and SIP/media behavior independently. The 186 result cannot establish these. |
+| Linksys PAP2 | [MAME research](https://github.com/kugg/ATA-tools/blob/main/docs/pap2-mame-reproduction.md) records an emulator trace from an image marked BAD_DUMP. | Hardware identity, provisioning and direct SIP behavior remain unverified. Do not apply Cisco firmware or profile procedures. |
+
+For any other model or firmware, start with unknown compatibility. Never grant weaker authentication or broader media access based on a User-Agent string. Scope any necessary exception to explicit operator configuration and test that other peers remain restricted.
+
+### What test fixtures prove
+
+- The direct Go tests construct synthetic REGISTER, Digest and SDP inputs. Passing them shows how VGW handles those inputs. They provide no hardware compatibility result.
+- `cmd/lab-peer` exercises one synthetic SIP dialog without registration or audio. `cmd/handset-check` relies on an existing authenticated Asterisk endpoint. Neither exercises direct ATA registration.
+- Keep shared policy tests separate from device regressions. For each device case, record the model, firmware, peer, sanitized observation and expected outcome. Label simulated, emulated and physical results separately. Test the observed quirk alongside a rejected unsafe variant.
 
 ## Required before direct provider calls
 
