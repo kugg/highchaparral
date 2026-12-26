@@ -23,24 +23,28 @@ Running VGW without arguments performs a network-free dry run.
 
 ## Getting started
 
-1. Configure Asterisk with [authenticated local ARI](docs/ari-peer-provisioning.md) and connect the ATA to Asterisk. Keep Asterisk and the ATA on the trusted network.
-2. Run VGW as a dedicated non-root user. Create a private configuration file and any required runtime/state directories. See [runtime configuration](docs/configurable-daemon-runtime.md) for permissions and paths.
-3. Choose a service mode:
+Run VGW as a dedicated non-root user. Follow the [runtime guide](docs/configurable-daemon-runtime.md) for private file permissions and paths.
 
-   **SIP registration:** Fill in the [configuration template](deploy/ansible/templates/voip-gateway.config.j2) at `/etc/voip-gateway/config`.
+### Register with a SIP provider
 
-   ```sh
-   vgw --check-config
-   vgw --serve
-   ```
+Fill in the [configuration template](deploy/ansible/templates/voip-gateway.config.j2) at `/etc/voip-gateway/config`. Registration needs no Asterisk instance.
 
-   **Voice calls (BYOK):** Configure `/etc/voip-gateway/byok.config` with ARI credentials, provider host/port/TLS identity, explicit `UPSTREAM_CERT_SHA256=ca-only` and the two authorized HTTPS site origins (`SITE_ORIGIN_LAN`, `SITE_ORIGIN_WG`). Provision `ari-peer.pem` alongside the config. Start the call service:
+```sh
+vgw --check-config
+vgw --serve
+```
 
-   ```sh
-   vgw --serve-byok
-   ```
+This mode maintains registration only.
 
-   For browser calls, follow the [softphone setup](softphone/README.md) to connect the HTTPS reservation handler and Asterisk.
+### Test an account with the WebRTC softphone
+
+Configure [authenticated local ARI](docs/ari-peer-provisioning.md) on Asterisk. Configure `/etc/voip-gateway/byok.config` with ARI credentials, provider host/port/TLS identity, explicit `UPSTREAM_CERT_SHA256=ca-only` and the two authorized HTTPS site origins (`SITE_ORIGIN_LAN`, `SITE_ORIGIN_WG`). Provision `ari-peer.pem` alongside the config. Start the BYOK test fixture.
+
+```sh
+vgw --serve-byok
+```
+
+For browser calls, follow the [softphone setup](softphone/README.md) to connect the HTTPS reservation handler and Asterisk.
 
 Use `./vgw` instead of `vgw` for a local build. Use `--config /absolute/private/path` to select an alternate configuration.
 
