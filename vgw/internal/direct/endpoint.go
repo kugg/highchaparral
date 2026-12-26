@@ -1,0 +1,125 @@
+// Package direct accepts one local SIP dialog at a time from a fixed peer.
+package direct
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"example.com/ata/voip-gateway/internal/safesip"
+	"github.com/emiago/diago"
+	"github.com/emiago/diago/media"
+	"github.com/emiago/diago/media/sdp"
+	"github.com/emiago/sipgo"
+	"github.com/emiago/sipgo/sip"
+)
+
+func valid(a netip.AddrPort) bool {
+	return a.Port() != 0 && a.Addr().Is4() && a.Addr().IsPrivate()
+}
+
+// Only accept a single PCMA stream addressed to the configured handset.
+func offer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
+	if !valid(peer) || len(raw) > 2<<10 || !bytes.HasSuffix(raw, []byte("\r\n")) {
+		return netip.AddrPort{}, false
+	}
+	for _, line := range bytes.Split(raw[:len(raw)-2], []byte("\r\n")) {
+		if len(line) < 2 || line[1] != '=' || bytes.ContainsAny(line, "\r\n\x00") {
+			return netip.AddrPort{}, false
+		}
+		if line[0] == 'a' && !bytes.Equal(line, []byte("a=sendrecv")) &&
+			!bytes.Equal(line, []byte("a=rtpmap:8 PCMA/8000")) && !bytes.Equal(line, []byte("a=ptime:20")) {
+			return netip.AddrPort{}, false
+		}
+	}
+	sd := sdp.SessionDescription{}
+	if sdp.Unmarshal(raw, &sd) != nil || len(sd.Values("c")) != 1 ||
+		sd.Value("c") != "IN IP4 "+peer.Addr().String() || len(sd.Values("m")) != 1 {
+		return netip.AddrPort{}, false
+	}
+	f := strings.Fields(sd.Value("m"))
+	if len(f) != 4 || f[0] != "audio" || f[2] != "RTP/AVP" || f[3] != "8" {
+		return netip.AddrPort{}, false
+	}
+	port, err := strconv.ParseUint(f[1], 10, 16)
+	if err != nil || port < 1<<10 || port%2 != 0 || uint16(port) == peer.Port() {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(peer.Addr(), uint16(port)), true
+}
+
+// ServeEcho provides a local call to extension 8 on an isolated voice LAN.
+// Source filtering is not authentication. There is no upstream dial path.
+func ServeEcho(ctx context.Context, bind, peer netip.AddrPort) error {
+	if !valid(bind) || !valid(peer) || bind.Addr() == peer.Addr() {
+		return errors.New("distinct private IPv4 endpoints required")
+	}
+	ua, err := sipgo.NewUA()
+	if err != nil {
+		return err
+	}
+	defer ua.Close()
+	d := diago.NewDiago(ua, diago.WithLogger(safesip.Logger),
+		diago.WithTransport(diago.Transport{Transport: "udp", BindHost: bind.Addr().String(), BindPort: int(bind.Port())}),
+		diago.WithMediaConfig(diago.MediaConfig{Codecs: []media.Codec{media.CodecAudioAlaw}}))
+	var busy atomic.Bool
+	return d.Serve(ctx, func(dialog *diago.DialogServerSession) {
+		req := dialog.InviteRequest
+		if req.Source() != peer.String() || req.Recipient.User != "8" {
+			_ = dialog.Respond(sip.StatusForbidden, "Forbidden", nil)
+			return
+		}
+		dst, ok := offer(req.Body(), peer)
+		if !ok {
+			_ = dialog.Respond(sip.StatusNotAcceptableHere, "Not Acceptable Here", nil)
+			return
+		}
+		if !busy.CompareAndSwap(false, true) {
+			_ = dialog.Respond(sip.StatusBusyHere, "Busy Here", nil)
+			return
+		}
+		defer busy.Store(false)
+		dm, err := dialog.Answer(diago.AnswerOptions{})
+		if err != nil {
+			return
+		}
+		session := dm.MediaSession()
+		if session == nil || session.Raddr.String() != dst.String() {
+			return
+		}
+		reader, err := dm.AudioReader()
+		if err != nil {
+			return
+		}
+		writer, err := dm.AudioWriter()
+		if err != nil {
+			return
+		}
+		if session.StopRTP(1, 30*time.Second) != nil {
+			return
+		}
+		wake := func() { _ = session.StopRTP(1, 0) }
+		defer context.AfterFunc(ctx, wake)()
+		defer context.AfterFunc(dialog.Context(), wake)()
+		var buf [2 << 10]byte
+		for ctx.Err() == nil && dialog.Context().Err() == nil {
+			n, err := reader.Read(buf[:])
+			if err != nil {
+				return
+			}
+			src, ok := session.ReadRTPFromAddr.(*net.UDPAddr)
+			if !ok || src.String() != dst.String() || n != 160 || dm.RTPPacketReader.PacketHeader.PayloadType != 8 {
+				continue
+			}
+			if written, err := writer.Write(buf[:n]); err != nil || written != n {
+				return
+			}
+		}
+	})
+}

@@ -215,22 +215,35 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 	if !mark(byok.RegisterOK) {
 		return false, refuse()
 	}
-	to := sip.Uri{Scheme: "sip", User: c.Target, Host: p.Host, Port: p.Port}
+	byeOK, mediaOK, milestonesOK, err = runDialog(ctx, dg, ending, p, c.Identity, password,
+		c.Target, callID, fromARI, toARI, mark)
+	return false, err // deferred unregister determines final settlement
+}
+
+// runDialog owns one outbound dialog on an already registered transport.
+// The caller owns registration and must install the per-dialog BYE handler.
+// Only encoded PCMA payloads cross the boundary to the local endpoint.
+func runDialog(ctx context.Context, dg *diago.Diago, ending *termination, p Profile,
+	username, password, target, callID string, fromLocal <-chan calls.AudioFrame,
+	toLocal chan<- calls.AudioFrame, mark func(byok.Milestone) bool,
+) (byeOK, mediaOK, milestonesOK bool, err error) {
+	milestonesOK = true
+	to := sip.Uri{Scheme: "sip", User: target, Host: p.Host, Port: p.Port}
 	to.UriParams = sip.NewParams()
 	to.UriParams.Add("transport", "tls")
 	inviteCtx, cancelInvite := context.WithTimeout(ctx, 12*time.Second)
 	if !mark(byok.InviteStart) {
 		cancelInvite()
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	call, e := dg.NewDialog(to, diago.NewDialogOptions{Transport: "tls"})
 	if e != nil {
 		cancelInvite()
 		_ = mark(byok.InviteRefused)
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	defer call.Close()
-	med, e := call.Invite(inviteCtx, diago.InviteClientOptions{Username: c.Identity, Password: password})
+	med, e := call.Invite(inviteCtx, diago.InviteClientOptions{Username: username, Password: password, OnResponse: p.checkAnswer})
 	if e == nil && (med == nil || call.InviteResponse == nil) {
 		e = refuse()
 	}
@@ -242,7 +255,7 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 	if e != nil {
 		_ = mark(inviteFailureMilestone(e))
 		_ = mark(byok.InviteRefused)
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	defer func() {
 		if !mark(byok.ByeStart) {
@@ -273,25 +286,25 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 		}
 	}()
 	if !mark(byok.InviteAnswered) {
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	session := med.MediaSession()
 	if session == nil || session.Raddr.IP.To4() == nil || session.Raddr.Port < 1 ||
 		(!p.allowLoopback && (session.Raddr.IP.IsPrivate() || session.Raddr.IP.IsLoopback() ||
 			session.Raddr.IP.IsMulticast() || session.Raddr.IP.IsUnspecified())) {
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	codecs := session.CommonCodecs()
 	if len(codecs) != 1 || codecs[0].PayloadType != 8 {
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	reader, e := med.AudioReader()
 	if e != nil {
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	writer, e := med.AudioWriter()
 	if e != nil {
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	answerCtx, cancelAnswer := context.WithCancel(ctx)
 	stopAnswer := context.AfterFunc(ending.ending, cancelAnswer)
@@ -300,10 +313,10 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 	cancelAnswer()
 	if !answerOK {
 		_ = mark(byok.BrowserRefused)
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	if !mark(byok.BrowserAnswered) {
-		return false, refuse()
+		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	rtpCtx, stopRTP := context.WithCancel(ctx)
 	readDone := make(chan struct{})
@@ -333,10 +346,10 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 			frame.ID = callID
 			copy(frame.Payload[:], buf[:n])
 			select {
-			case toARI <- frame:
+			case toLocal <- frame:
 			case <-rtpCtx.Done():
 				return
-			default: // never block provider RTP on a slow browser
+			default: // never block provider RTP on a slow local endpoint
 			}
 		}
 	}()
@@ -344,31 +357,31 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 		select {
 		case <-ctx.Done():
 			mediaOK = true // caller may hang up after fully owned cleanup
-			return false, nil
+			return byeOK, mediaOK, milestonesOK, nil
 		case <-ending.ending.Done():
 			mediaOK = true // the deferred fence waits for the actual reply
-			return false, nil
+			return byeOK, mediaOK, milestonesOK, nil
 		case <-call.Context().Done():
-			return false, errDialogEnd // a library context alone is not a peer BYE
+			return byeOK, mediaOK, milestonesOK, errDialogEnd // a library context alone is not a peer BYE
 		case <-readDone:
 			if ctx.Err() == nil {
-				return false, errMedia
+				return byeOK, mediaOK, milestonesOK, errMedia
 			}
 			mediaOK = true
-			return false, nil
-		case frame, ok := <-fromARI:
+			return byeOK, mediaOK, milestonesOK, nil
+		case frame, ok := <-fromLocal:
 			if !ok {
 				mediaOK = true
-				return false, nil
+				return byeOK, mediaOK, milestonesOK, nil
 			}
 			if frame.ID != callID {
 				continue
 			}
 			if session.StopRTP(2, 250*time.Millisecond) != nil {
-				return false, errMedia
+				return byeOK, mediaOK, milestonesOK, errMedia
 			}
 			if n, writeErr := writer.Write(frame.Payload[:]); writeErr != nil || n != len(frame.Payload) {
-				return false, errMedia
+				return byeOK, mediaOK, milestonesOK, errMedia
 			}
 		}
 	}

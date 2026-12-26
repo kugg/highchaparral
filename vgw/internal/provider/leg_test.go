@@ -10,8 +10,10 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -34,7 +36,7 @@ func syntheticProvider(t *testing.T) (Profile, *atomic.Int32, *atomic.Int32) {
 	})
 }
 
-func syntheticProviderWithAnswer(t *testing.T, afterAnswer func(*diago.DialogServerSession, *diago.DialogMedia)) (Profile, *atomic.Int32, *atomic.Int32) {
+func syntheticProviderWithAnswer(t *testing.T, afterAnswer func(*diago.DialogServerSession, *diago.DialogMedia), override ...string) (Profile, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -109,6 +111,10 @@ func syntheticProviderWithAnswer(t *testing.T, afterAnswer func(*diago.DialogSer
 	if err := d.ServeBackground(ctx, func(dialog *diago.DialogServerSession) {
 		if dialog.InviteRequest.Recipient.User != "1234" {
 			_ = dialog.Respond(sip.StatusNotFound, "Not Found", nil)
+			return
+		}
+		if len(override) != 0 {
+			_ = dialog.Respond(200, "OK", []byte(override[0]), sip.NewHeader("Content-Type", "application/sdp"))
 			return
 		}
 		if dm, err := dialog.Answer(diago.AnswerOptions{}); err == nil {
@@ -258,5 +264,29 @@ func TestSyntheticTLSRejectedInviteRecordsStatusBeforeUnregister(t *testing.T) {
 	}
 	if slices.Contains(stages, byok.InviteAnswered) || slices.Contains(stages, byok.ByeStart) {
 		t.Fatal("rejected INVITE generated false answer/BYE evidence")
+	}
+}
+
+func TestRejectedProviderAnswerDoesNotStartMedia(t *testing.T) {
+	sink, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	// The observed socket is the implicit RTCP destination.
+	body := fmt.Sprintf("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio %d RTP/AVP 8\r\na=rtpmap:8 PCMU/8000\r\n", sink.LocalAddr().(*net.UDPAddr).Port-1)
+	profile, _, _ := syntheticProviderWithAnswer(t, nil, body)
+	var answered atomic.Bool
+	profile.OnAnswer = func(context.Context) error { answered.Store(true); return nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	creds := byok.Credentials{Identity: "synthetic", Password: []byte("only-for-tests"), Target: "1234"}
+	_, err = Call(ctx, profile, creds, strings.Repeat("a", 32), make(chan calls.AudioFrame), make(chan calls.AudioFrame))
+	if err == nil || answered.Load() {
+		t.Fatal("invalid answer admitted")
+	}
+	_ = sink.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+	if _, _, err := sink.ReadFromUDP(make([]byte, 2048)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("unexpected control traffic or read failure: %v", err)
 	}
 }
