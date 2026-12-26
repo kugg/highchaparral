@@ -243,7 +243,7 @@ func runDialog(ctx context.Context, dg *diago.Diago, ending *termination, p Prof
 		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	defer call.Close()
-	med, e := call.Invite(inviteCtx, diago.InviteClientOptions{Username: username, Password: password})
+	med, e := call.Invite(inviteCtx, diago.InviteClientOptions{Username: username, Password: password, OnResponse: p.checkAnswer})
 	if e == nil && (med == nil || call.InviteResponse == nil) {
 		e = refuse()
 	}
