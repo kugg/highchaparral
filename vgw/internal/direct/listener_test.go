@@ -17,7 +17,7 @@ import (
 )
 
 func TestEchoListener(t *testing.T) {
-	for _, codec := range []media.Codec{media.CodecAudioAlaw} {
+	for _, codec := range []media.Codec{media.CodecAudioAlaw, media.CodecAudioUlaw} {
 		t.Run(codec.Name, func(t *testing.T) {
 			testListener(t, codec)
 		})
