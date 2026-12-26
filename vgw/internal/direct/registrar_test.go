@@ -24,7 +24,8 @@ func sign(t *testing.T, header, password string) string {
 	return response.String()
 }
 
-func TestRegistrationLifetime(t *testing.T) {
+// TestSyntheticRegistrationLifetime checks VGW policy with generated inputs, independent of ATA model.
+func TestSyntheticRegistrationLifetime(t *testing.T) {
 	t.Parallel()
 	r := registrar{user: "101", password: "synthetic"}
 	now := time.Unix(100, 0)
@@ -42,7 +43,8 @@ func TestRegistrationLifetime(t *testing.T) {
 	}
 }
 
-func TestDeniedRegistration(t *testing.T) {
+// TestSyntheticDeniedRegistration checks VGW policy with generated inputs, independent of ATA model.
+func TestSyntheticDeniedRegistration(t *testing.T) {
 	t.Parallel()
 	r := registrar{user: "101", password: "synthetic"}
 	now := time.Unix(100, 0)

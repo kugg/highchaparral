@@ -1,5 +1,7 @@
 # Register an ATA directly with VGW
 
+These settings describe the VGW listener. Check your model and firmware before configuring the phone. The Go tests use synthetic requests and make no device compatibility claim.
+
 Use an isolated voice LAN. Create a private file outside the repository (mode 0600) with two lines, a numeric local extension and a unique random password of 16–128 printable ASCII characters without spaces. Keep provider credentials separate.
 
 From the VGW module, supply the VGW and ATA UDP addresses in that order.
