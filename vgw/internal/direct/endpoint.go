@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -56,22 +57,36 @@ func offer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
 
 // ServeEcho provides a local call to extension 8 on an isolated voice LAN.
 // Source filtering is not authentication. There is no upstream dial path.
-func ServeEcho(ctx context.Context, bind, peer netip.AddrPort) error {
+func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password string) error {
 	if !valid(bind) || !valid(peer) || bind.Addr() == peer.Addr() {
 		return errors.New("distinct private IPv4 endpoints required")
 	}
+	if !regexp.MustCompile(`^[0-9]{1,16}$`).MatchString(user) || !regexp.MustCompile(`^[!-~]{16,128}$`).MatchString(password) {
+		return errors.New("invalid local account")
+	}
+	r := registrar{user: user, password: password}
 	ua, err := sipgo.NewUA()
 	if err != nil {
 		return err
 	}
 	defer ua.Close()
-	d := diago.NewDiago(ua, diago.WithLogger(safesip.Logger),
+	server, err := sipgo.NewServer(ua, sipgo.WithServerLogger(safesip.Logger))
+	if err != nil {
+		return err
+	}
+	server.OnRegister(func(req *sip.Request, tx sip.ServerTransaction) {
+		if req.Source() == peer.String() {
+			_ = tx.Respond(r.response(req, bind, peer, time.Now()))
+		}
+	})
+	d := diago.NewDiago(ua, diago.WithServer(server), diago.WithLogger(safesip.Logger),
 		diago.WithTransport(diago.Transport{Transport: "udp", BindHost: bind.Addr().String(), BindPort: int(bind.Port())}),
 		diago.WithMediaConfig(diago.MediaConfig{Codecs: []media.Codec{media.CodecAudioAlaw}}))
 	var busy atomic.Bool
 	return d.Serve(ctx, func(dialog *diago.DialogServerSession) {
 		req := dialog.InviteRequest
-		if req.Source() != peer.String() || req.Recipient.User != "8" {
+		if req.Source() != peer.String() || req.Recipient.User != "8" ||
+			req.From() == nil || req.From().Address.User != user || !r.active(time.Now()) {
 			_ = dialog.Respond(sip.StatusForbidden, "Forbidden", nil)
 			return
 		}
