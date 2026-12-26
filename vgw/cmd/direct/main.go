@@ -3,8 +3,8 @@ package main
 
 import (
 	"context"
-	"io"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -15,9 +15,13 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: direct VGW_IP:PORT ATA_IP:PORT < local-account")
+	if len(os.Args) != 3 && len(os.Args) != 4 {
+		fmt.Fprintln(os.Stderr, "usage: direct VGW_IP:PORT ATA_IP:PORT [pcma|pcmu] < local-account")
 		os.Exit(2)
+	}
+	codec := "pcma"
+	if len(os.Args) == 4 {
+		codec = os.Args[3]
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(os.Stdin, 200))
 	defer clear(raw)
@@ -30,7 +34,7 @@ func main() {
 	peer, peerErr := netip.ParseAddrPort(os.Args[2])
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err != nil || peerErr != nil || (direct.ServeEcho(ctx, bind, peer, user, password) != nil && ctx.Err() == nil) {
+	if err != nil || peerErr != nil || (direct.ServeEcho(ctx, bind, peer, user, password, codec) != nil && ctx.Err() == nil) {
 		fmt.Fprintln(os.Stderr, "direct SIP endpoint unavailable")
 		os.Exit(1)
 	}

@@ -12,7 +12,19 @@ go run ./cmd/direct 192.168.1.1:5060 192.168.1.2:5060 < "$HOME/.vgw-ata"
 
 Set the ATA registrar and proxy to the VGW address. Set the user and authentication ID to the extension, enter the local password and enable registration. Use a 60-second expiry. The realm is `vgw`.
 
-After registration, dial 8 for a 30-second echo check. Offer PCMA only, 20 ms, with an even RTP port above 1023. Provider calls are disabled.
+After registration, dial 8 for a 30-second echo check. Offer one codec at 20 ms (PCMA by default), with an even RTP port above 1023. Provider calls are disabled.
+
+For a phone configured for G.711 μ-law, use the same command with `pcmu` after the ATA address. Select the codec by line configuration. Each listener serves one fixed peer. This setting affects local echo only.
+
+## Device coverage
+
+| Target | Test plan |
+| --- | --- |
+| Cisco ATA 186 | Verify registration, renewal, echo and hangup with the installed firmware. Record any differences from the Asterisk bench. |
+| Cisco SPA112 | Run the same checks independently. Record the line number, SIP source port and codec configuration. |
+| Linksys PAP2 | Use synthetic protocol cases and sanitized historical observations when available. Hardware is unavailable. |
+
+No device has verified direct compatibility yet. Record firmware and configuration with each observation. Never select authentication rules from a device name.
 
 The listener requires Digest MD5 with qop auth for REGISTER. INVITE relies on the registered source address, port and extension. It has no separate challenge. Restrict network access to the ATA. Physical firmware compatibility is unverified.
 
