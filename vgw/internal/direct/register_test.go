@@ -9,7 +9,8 @@ import (
 	"github.com/emiago/sipgo/sip"
 )
 
-func TestDirectRegister(t *testing.T) {
+// TestSyntheticDirectRegister checks VGW policy with generated inputs, independent of ATA model.
+func TestSyntheticDirectRegister(t *testing.T) {
 	t.Parallel()
 	r := registrar{user: "101", password: "synthetic"}
 	bind := netip.MustParseAddrPort("192.168.1.1:5060")
