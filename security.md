@@ -30,7 +30,7 @@ In the browser path, Asterisk handles local signaling and WebRTC. VGW checks the
 
 VGW applies one policy to every peer. It does not detect the hardware model. REGISTER requires a separate local password and Digest MD5 with qop auth. VGW issues single-use challenges and limits leases to 60 seconds. Use a unique random password because captured exchanges allow offline guessing.
 
-For echo calls VGW checks the lease, source IP and port, and From user. INVITE has no independent challenge. A spoofed or compromised endpoint could occupy the echo slot. **These checks do not authorize a billable call.** The current listener accepts only its narrow PCMA offer format. A device that cannot meet these requirements may fail to register or carry audio.
+For echo calls VGW checks the lease, source IP and port, and From user. INVITE has no independent challenge. A spoofed or compromised endpoint could occupy the echo slot. **These checks do not authorize a billable call.** PR #133 accepts PCMA only. [PR #135](https://github.com/kugg/highchaparral/pull/135) adds an explicit PCMU option per listener. Both use a single codec at 20 ms. A device that cannot meet these requirements may fail to register or carry audio.
 
 ### Device evidence
 
@@ -39,8 +39,8 @@ Record model, hardware revision, firmware, configuration and peer together. A re
 | Device | Available evidence | What remains unknown |
 | --- | --- | --- |
 | Cisco ATA 186 | [One isolated bench](https://github.com/kugg/ATA-tools#readme) with SIP 3.1(0) and a specific profile demonstrated registration, ringing and two-way RTP with Asterisk. | Direct VGW Digest, renewal, Contact formatting and PCMA negotiation still need a device test. |
-| Cisco ATA 188 | [Cisco setup guidance](https://github.com/kugg/ATA-tools/blob/main/docs/getting-started.md) covers both 186 and 188. | Verify firmware, provisioning controls and SIP/media behavior independently. The 186 result cannot establish these. |
-| Linksys PAP2 | [MAME research](https://github.com/kugg/ATA-tools/blob/main/docs/pap2-mame-reproduction.md) records an emulator trace from an image marked BAD_DUMP. | Hardware identity, provisioning and direct SIP behavior remain unverified. Do not apply Cisco firmware or profile procedures. |
+| Cisco SPA112 | In scope for a separate hardware check. No direct VGW result recorded. | Verify each configured line’s identity, source port, renewal, codec and hangup behavior. Keep the 186 results separate. |
+| Linksys PAP2 | [MAME research](https://github.com/kugg/ATA-tools/blob/main/docs/pap2-mame-reproduction.md) records an emulator trace from an image marked BAD_DUMP. | No physical device is available. Use synthetic cases or sanitized prior observations. Direct SIP behavior remains unverified. Do not apply Cisco firmware or profile procedures. |
 
 For any other model or firmware, start with unknown compatibility. Never grant weaker authentication or broader media access based on a User-Agent string. Scope any necessary exception to explicit operator configuration and test that other peers remain restricted.
 
