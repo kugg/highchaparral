@@ -26,11 +26,15 @@ Protect provider credentials and credit, local credentials, registration binding
 
 In the browser path, Asterisk handles local signaling and WebRTC. VGW checks the ARI peer, event and one-use reservation before creating a provider call. Removing Asterisk removes that source of call identity and that admission path. The direct listener takes responsibility for parsing local SIP, maintaining bindings, admitting dialogs and controlling media destinations.
 
+Provider SIP and SDP end at VGW in the account test. VGW issues ARI actions on the owned Asterisk channel. The media adapters exchange a local call ID and [fixed-size PCMA frames](vgw/internal/calls/calls.go); the [ARI relay](vgw/internal/asterisk/media.go) builds fresh RTP packets. This replaces packet headers but keeps the encoded audio payload. The provider leg checks the negotiated address and codec before answering Asterisk, after the library has applied the provider answer and started RTCP monitoring. Apply the provider answer policy before remote media setup in this path too.
+
 ### Direct listener policy in PR #133
 
 VGW applies one policy to every peer. It does not detect the hardware model. REGISTER requires a separate local password and Digest MD5 with qop auth. VGW issues single-use challenges and limits leases to 60 seconds. Use a unique random password because captured exchanges allow offline guessing.
 
 For echo calls VGW checks the lease, source IP and port, and From user. INVITE has no independent challenge. A spoofed or compromised endpoint could occupy the echo slot. **These checks do not authorize a billable call.** PR #133 accepts PCMA only. [PR #135](https://github.com/kugg/highchaparral/pull/135) adds an explicit PCMU option per listener. Both use a single codec at 20 ms. A device that cannot meet these requirements may fail to register or carry audio.
+
+The initial offer check does not cover the SIP library's in-dialog re-INVITE and ACK processing, and REGISTER Contact pinning does not constrain INVITE routing or teardown. Before releasing the echo listener beyond an isolated bench, apply the peer and dialog checks before library handlers can update state, reject renegotiation and unexpected SDP in ACK, and pin SIP, RTP and RTCP traffic to approved endpoints for the whole dialog. Invalid requests must leave the listener available for the next valid call.
 
 ### Device evidence
 
@@ -46,20 +50,32 @@ For any other model or firmware, start with unknown compatibility. Never grant w
 
 ### What test fixtures prove
 
-- The direct Go tests construct synthetic REGISTER, Digest and SDP inputs. Passing them shows how VGW handles those inputs. They provide no hardware compatibility result.
+- The direct Go tests exercise synthetic REGISTER and initial SDP validation. They do not exercise the running listener's dialog updates, RTP/RTCP or teardown. A hardware compatibility result needs a separate device test.
 - `cmd/lab-peer` exercises one synthetic SIP dialog without registration or audio. `cmd/handset-check` relies on an existing authenticated Asterisk endpoint. Neither exercises direct ATA registration.
 - Keep shared policy tests separate from device regressions. For each device case, record the model, firmware, peer, sanitized observation and expected outcome. Label simulated, emulated and physical results separately. Test the observed quirk alongside a rejected unsafe variant.
 
 ## Required before direct provider calls
 
-These are design requirements. Each row describes a failure the implementation must prevent and a test to add with that feature.
+### SIP and media termination
+
+VGW must terminate two independent SIP dialogs and anchor two independent media sessions. The only cross-leg data is authorized, typed call events and fixed-size blocks of decoded PCM samples tagged with a VGW-owned call ID.
+
+- **SIP:** Validate the sending peer, dialog and allowed state transition. Generate requests, replies and SDP for the other leg from local configuration and approved call events. Keep SIP credentials, dialog identifiers, routing headers, Contact and raw message bodies local to their own leg. Pin signaling destinations through teardown, including library-generated traffic.
+- **SDP:** Enforce one bounded offer/answer policy per leg before applying remote parameters or enabling RTP/RTCP. Check content type, size, structure, stream count, direction, codec, sample rate, packet duration and approved RTP/RTCP endpoints. Require the SIP library to use the validated parameters. Reject unsupported or ambiguous input before it can change an active session. Reject renegotiation and late offers until there is an explicit policy for them.
+- **RTP and RTCP:** Check the source and active call, bound packet size and rate, and validate the negotiated RTP format and timing or RTCP report structure on its own leg. Decode accepted audio into fixed-size PCM blocks and pass them through bounded queues. Re-encode for the destination leg even when the codec is the same. Generate that leg's own RTP sequence numbers, timestamps and SSRC, and its own RTCP reports if enabled. Incoming packets, encoded payloads and control metadata never cross the boundary. Audio samples remain untrusted.
+- **Network and media protection:** Enforce ingress and egress for both legs. Use explicit provider media endpoint policy and a bound ATA endpoint. Keep a legacy plaintext ATA confined to a verified voice LAN. Specify the provider's required authenticated media profile and fail closed if it cannot be negotiated. SIP/TLS protects the signaling leg; it does not protect plain RTP.
+
+### Release checks
+
+These are design requirements. Verify them against the running gateway with two synthetic peers, including observable egress on both legs. Check that permitted calls still complete and rejected input cannot change the approved route or media state, create an opposite-leg call, or send traffic to an unapproved endpoint.
 
 | Threat | Required behavior | Regression check |
 | --- | --- | --- |
 | Registration hijack or stale binding | Bind one authorized identity to the allowed endpoint. Expire or remove it atomically. Keep local and provider credentials separate. | Reject replay, changed Contact and wrong credentials. Confirm refresh and removal. |
 | Unauthorized outbound calls | Authenticate each new call independently of registration. Bind authorization to the endpoint and destination. Apply an explicit dial policy and call limits. | A spoofed INVITE with a valid lease, changed target or repeated request creates no additional provider call. |
 | Unwanted inbound calls or transfers | Accept only authorized provider dialogs for a configured active local binding. Generate local signaling from approved fields. | Unknown accounts, forged caller identity and unsolicited redirects cannot select a new route. |
-| Media redirection or injection | Validate each leg separately. Use the approved provider media policy externally and the bound ATA internally. Rebuild RTP from validated audio frames. Keep media anchored at VGW. | Reject unexpected RTP sources, unsupported codecs and cross-leg SDP destinations. Verify two-way audio and independent RTP state. |
+| Untrusted SIP or SDP changing a call | Apply the per-leg policy from setup through teardown, before the library commits a state or destination change. | Verify valid setup and hangup. Exercise rejected SDP, unsupported in-dialog changes and unexpected routing information. Confirm no change to the authorized dialog or remote media endpoints. |
+| Media redirection or injection | Admit only the active leg's approved RTP/RTCP. Decode and re-encode bounded audio and generate independent packet state. | Verify that two-way audio goes through the decoder and encoder even for a same-codec call. Check independent headers and timing on the wire. Reject out-of-policy sources, formats, packet sizes, rates and stale-call frames; confirm that no rejected packet is bridged. |
 | Stuck calls, duplicate charges or resource exhaustion | Bound attempts, duration, concurrent calls and cleanup. Stop media on teardown. Block redial while provider settlement is uncertain. | Exercise both hangup directions, timeout, lost replies and restart. Confirm no automatic duplicate call. |
 | Secret or audio disclosure | Keep credentials, authorization headers, raw SIP and audio out of logs, diagnostics and CI artifacts. | Use synthetic secrets and inspect failure output for disclosure. |
 
