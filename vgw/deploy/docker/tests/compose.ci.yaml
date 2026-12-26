@@ -1,0 +1,4 @@
+# CI runtime uses no external network, provider account or published port.
+networks:
+  default:
+    internal: true

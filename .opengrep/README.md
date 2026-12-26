@@ -27,7 +27,7 @@ are scanned even when a scanner default would ignore their directory.
 Selected targets must be regular files inside `vgw/`; symlinked targets fail
 manifest creation, scan preparation and receipt validation.
 The scanner's explicit-target unknown-extension mode covers repository naming
-such as `Dockerfile.noll`; unknown formats are not silently added to the scope.
+such as `Dockerfile.dev`; unknown formats are not silently added to the scope.
 
 Each job uploads raw JSON, SARIF, scanner logs, the exact target manifest, the
 complete structured scanner argv and a deterministic `evidence.json`. The

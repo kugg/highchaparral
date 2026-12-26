@@ -4,7 +4,7 @@ This is the browser/WebRTC companion to the gateway, adapted from the
 source-owner twin's `webrtc/site/` softphone. It is source-only: no private
 accounts, site certificate, SIP.js bundle, audio, or production configuration
 is in this repository. The original 90-file gateway snapshot in
-`../DEFENSEFACTORY-SOURCE.json` predates this independent UI addition.
+`../security/DEFENSEFACTORY-SOURCE.json` predates this independent UI addition.
 
 ## Architecture and limits
 

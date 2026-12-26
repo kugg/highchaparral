@@ -43,7 +43,7 @@ It never boots a VM or contacts an external service by itself.
   client sees only a public synthetic ARI leaf, not its private key;
   Basic credentials are sent only after pinned HTTPS trust.
 
-The original `DEFENSEFACTORY-SOURCE.json` identifies the older imported
+The original [`DEFENSEFACTORY-SOURCE.json`](../../security/DEFENSEFACTORY-SOURCE.json) identifies the older imported
 snapshot, not these new regression sources. Do not modify that snapshot's
 provenance or copy private twin state into this checkout.
 

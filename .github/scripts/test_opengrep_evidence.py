@@ -139,8 +139,9 @@ class ManifestTests(unittest.TestCase):
 
     def test_scope_accounts_for_every_tracked_path_and_includes_configs(self):
         paths = [
-            "vgw/Dockerfile.noll",
+            "vgw/deploy/docker/Dockerfile",
             "vgw/docs/README.md",
+            "vgw/security/DEFENSEFACTORY-SOURCE.json",
             "vgw/internal/config.json",
             "vgw/internal/journal.go",
             "vgw/internal/journal_test.go",
@@ -150,9 +151,9 @@ class ManifestTests(unittest.TestCase):
         tests = evidence.make_manifest("test-evidence", paths)
         self.assertEqual(
             production["files"],
-            ["vgw/Dockerfile.noll", "vgw/internal/config.json", "vgw/internal/journal.go"],
+            ["vgw/deploy/docker/Dockerfile", "vgw/internal/config.json", "vgw/internal/journal.go"],
         )
-        self.assertEqual(tests["files"], ["vgw/internal/journal_test.go"])
+        self.assertEqual(tests["files"], ["vgw/internal/journal_test.go", "vgw/security/DEFENSEFACTORY-SOURCE.json"])
         self.assertFalse(set(production["files"]) & set(tests["files"]))
         self.assertEqual(production["tracked_file_count"], len(paths))
         self.assertEqual(production["accounted_file_count"], len(paths))
@@ -162,6 +163,7 @@ class ManifestTests(unittest.TestCase):
         )
         reasons = {item["path"]: item["reason"] for item in production["excluded_by_policy"]}
         self.assertEqual(reasons["vgw/internal/journal_test.go"], "owned-by-scope:test-evidence")
+        self.assertEqual(reasons["vgw/security/DEFENSEFACTORY-SOURCE.json"], "owned-by-scope:test-evidence")
         self.assertEqual(reasons["vgw/docs/README.md"], "unsupported-by-owned-rules:.md")
         self.assertEqual(reasons["vgw/site/vendor/generated.js"], "third-party-or-generated")
 

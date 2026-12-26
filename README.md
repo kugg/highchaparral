@@ -14,7 +14,7 @@ The project is in early development.
 
 Download a [release](https://github.com/kugg/highchaparral/releases) for Debian or OpenWrt (Linux/amd64), and follow the [installation guide](vgw/packaging/README.md).
 
-Alternatively, [build VGW from source](vgw/README.md#install).
+Alternatively, [deploy with Docker Compose](vgw/deploy/docker/README.md) or [build VGW from source](vgw/README.md#install).
 
 ## Getting started
 

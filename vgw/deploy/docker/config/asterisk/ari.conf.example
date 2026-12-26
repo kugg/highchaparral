@@ -1,0 +1,8 @@
+[general]
+enabled=yes
+pretty=no
+
+[vgw-control]
+type=user
+read_only=no
+password=REPLACE_WITH_ARIBACKEND_PASSWORD

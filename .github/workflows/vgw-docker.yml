@@ -1,0 +1,24 @@
+name: VGW Docker Compose
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate, build and run isolated VGW and Asterisk
+        run: |
+          docker compose version
+          docker buildx version
+          sudo python3 -B vgw/deploy/docker/tests/smoke.py
