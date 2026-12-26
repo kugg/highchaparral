@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -26,10 +27,30 @@ func valid(a netip.AddrPort) bool {
 
 // Only accept a single PCMA stream addressed to the configured handset.
 func offer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
-	if !valid(peer) || len(raw) > 2<<10 || !bytes.HasSuffix(raw, []byte("\r\n")) {
+	if !valid(peer) {
 		return netip.AddrPort{}, false
 	}
-	for _, line := range bytes.Split(raw[:len(raw)-2], []byte("\r\n")) {
+	return parseOffer(raw, peer)
+}
+
+func parseOffer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
+	if len(raw) > 2<<10 || !bytes.HasSuffix(raw, []byte("\r\n")) {
+		return netip.AddrPort{}, false
+	}
+	lines := bytes.Split(raw[:len(raw)-2], []byte("\r\n"))
+	if len(lines) < 6 || string(lines[0]) != "v=0" || string(lines[4]) != "t=0 0" {
+		return netip.AddrPort{}, false
+	}
+	seen := make(map[string]bool)
+	for i, line := range lines {
+		if len(line) < 2 || (i < 6 && line[0] != "vosctm"[i]) || (i >= 6 && line[0] != 'a') {
+			return netip.AddrPort{}, false
+		}
+		key := strings.ToLower(string(line))
+		if seen[key] {
+			return netip.AddrPort{}, false
+		}
+		seen[key] = true
 		if len(line) < 2 || line[1] != '=' || bytes.ContainsAny(line, "\r\n\x00") {
 			return netip.AddrPort{}, false
 		}
@@ -48,7 +69,7 @@ func offer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
 		return netip.AddrPort{}, false
 	}
 	port, err := strconv.ParseUint(f[1], 10, 16)
-	if err != nil || port < 1<<10 || port%2 != 0 || uint16(port) == peer.Port() {
+	if err != nil || port < 1<<10 || port%2 != 0 || uint16(port) == peer.Port() || uint16(port)+1 == peer.Port() {
 		return netip.AddrPort{}, false
 	}
 	return netip.AddrPortFrom(peer.Addr(), uint16(port)), true
@@ -56,26 +77,46 @@ func offer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
 
 // ServeEcho provides a local call to extension 8 on an isolated voice LAN.
 // Source filtering is not authentication. There is no upstream dial path.
-func ServeEcho(ctx context.Context, bind, peer netip.AddrPort) error {
+func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password string) error {
 	if !valid(bind) || !valid(peer) || bind.Addr() == peer.Addr() {
 		return errors.New("distinct private IPv4 endpoints required")
 	}
-	ua, err := sipgo.NewUA()
+	if !regexp.MustCompile(`^[0-9]{1,16}$`).MatchString(user) || !regexp.MustCompile(`^[!-~]{16,128}$`).MatchString(password) {
+		return errors.New("invalid local account")
+	}
+	return serveEcho(ctx, bind, peer, user, password, media.CodecAudioAlaw)
+}
+
+func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password string, codec media.Codec) error {
+	r := registrar{user: user, password: password}
+	var active atomic.Pointer[echoDialog]
+	ua, err := sipgo.NewUA(sipgo.WithUserAgentTransportLayerOptions(
+		sip.WithTransportLayerReadFilter(echoFilter(bind, peer, user, &active))))
 	if err != nil {
 		return err
 	}
 	defer ua.Close()
-	d := diago.NewDiago(ua, diago.WithLogger(safesip.Logger),
-		diago.WithTransport(diago.Transport{Transport: "udp", BindHost: bind.Addr().String(), BindPort: int(bind.Port())}),
-		diago.WithMediaConfig(diago.MediaConfig{Codecs: []media.Codec{media.CodecAudioAlaw}}))
+	server, err := sipgo.NewServer(ua, sipgo.WithServerLogger(safesip.Logger))
+	if err != nil {
+		return err
+	}
+	server.OnRegister(func(req *sip.Request, tx sip.ServerTransaction) {
+		if req.Source() == peer.String() {
+			_ = tx.Respond(r.response(req, bind, peer, time.Now()))
+		}
+	})
+	d := diago.NewDiago(ua, diago.WithServer(server), diago.WithLogger(safesip.Logger),
+		diago.WithTransport(diago.Transport{Transport: "udp", RewriteContact: true, BindHost: bind.Addr().String(), BindPort: int(bind.Port())}),
+		diago.WithMediaConfig(diago.MediaConfig{Codecs: []media.Codec{codec}}))
 	var busy atomic.Bool
 	return d.Serve(ctx, func(dialog *diago.DialogServerSession) {
 		req := dialog.InviteRequest
-		if req.Source() != peer.String() || req.Recipient.User != "8" {
+		if req.Source() != peer.String() || req.Recipient.User != "8" ||
+			req.From() == nil || req.From().Address.User != user || !r.active(time.Now()) {
 			_ = dialog.Respond(sip.StatusForbidden, "Forbidden", nil)
 			return
 		}
-		dst, ok := offer(req.Body(), peer)
+		dst, ok := parseOffer(req.Body(), peer)
 		if !ok {
 			_ = dialog.Respond(sip.StatusNotAcceptableHere, "Not Acceptable Here", nil)
 			return
@@ -85,6 +126,8 @@ func ServeEcho(ctx context.Context, bind, peer netip.AddrPort) error {
 			return
 		}
 		defer busy.Store(false)
+		active.Store(&echoDialog{id: dialog.ID, seq: req.CSeq().SeqNo})
+		defer active.Store(nil)
 		dm, err := dialog.Answer(diago.AnswerOptions{})
 		if err != nil {
 			return

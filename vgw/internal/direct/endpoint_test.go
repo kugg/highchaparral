@@ -6,7 +6,8 @@ import (
 	"testing"
 )
 
-func TestDirectOffer(t *testing.T) {
+// TestSyntheticDirectOffer checks VGW policy with generated inputs, independent of ATA model.
+func TestSyntheticDirectOffer(t *testing.T) {
 	t.Parallel()
 	const base = "v=0\r\no=- 1 1 IN IP4 192.168.1.2\r\ns=-\r\nc=IN IP4 192.168.1.2\r\nt=0 0\r\nm=audio 16000 RTP/AVP 8\r\n"
 	peer := netip.MustParseAddrPort("192.168.1.2:5060")
