@@ -1,4 +1,8 @@
-# Security evidence
+# Security
+
+Start with the [VGW threat model](THREAT_MODEL.md) for deployment assumptions, call permissions and design review.
+
+## Historical evidence
 
 Historical security assessments, test notes and the Defense Factory source
 snapshot manifest are kept here, separate from the gateway and deployment
