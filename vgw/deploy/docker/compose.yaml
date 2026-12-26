@@ -1,0 +1,84 @@
+services:
+  asterisk:
+    platform: linux/amd64
+    build:
+      context: ../../packaging
+      dockerfile: debian-asterisk.Dockerfile
+      target: pbx
+      args:
+        ASTERISK_TRACK: pinned
+    user: "${ASTERISK_UID:?set ASTERISK_UID}:${ASTERISK_GID:?set ASTERISK_GID}"
+    entrypoint: ["/usr/sbin/asterisk"]
+    command: ["-f", "-n", "-C", "/etc/asterisk/asterisk.conf"]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - "/run/asterisk:rw,noexec,nosuid,nodev,uid=${ASTERISK_UID},gid=${ASTERISK_GID},mode=0700"
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777
+    volumes:
+      - type: bind
+        source: ${ASTERISK_CONFIG_DIR:?set ASTERISK_CONFIG_DIR}
+        target: /etc/asterisk
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ASTERISK_STATE_DIR:?set ASTERISK_STATE_DIR}
+        target: /var/lib/asterisk-runtime
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Asterisk must have an authenticated HTTPS ARI listener on loopback.
+      test: ["CMD", "python3", "-c", "import http.client,ssl; c=http.client.HTTPSConnection('127.0.0.1',8089,timeout=2,context=ssl.create_default_context(cafile='/etc/asterisk/ari.crt')); c.request('GET','/ari/channels'); assert c.getresponse().status==401; c.close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 30s
+
+  vgw:
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    user: "${VGW_UID:?set VGW_UID}:${VGW_GID:?set VGW_GID}"
+    command: ["--serve-byok"]
+    # VGW deliberately accepts only HTTPS/WSS ARI and RTP on loopback.
+    # Sharing the PBX namespace preserves that boundary without opening ARI.
+    network_mode: service:asterisk
+    depends_on:
+      asterisk:
+        condition: service_healthy
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - type: bind
+        source: ${VGW_CONFIG_DIR:?set VGW_CONFIG_DIR}
+        target: /etc/voip-gateway
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${VGW_RUNTIME_DIR:?set VGW_RUNTIME_DIR}
+        target: /run/voip-gateway
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${VGW_STATE_DIR:?set VGW_STATE_DIR}
+        target: /var/lib/voip-gateway/byok-v1
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/voip-gateway/byok.sock"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    stop_grace_period: 30s
+
+# No published ports by default. Configure a reviewed LAN-facing override
+# for ATA/PJSIP media; never publish the private ARI listener.
+networks:
+  default: {}

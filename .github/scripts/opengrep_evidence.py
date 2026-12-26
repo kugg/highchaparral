@@ -27,7 +27,7 @@ SUPPORTED_SUFFIXES = {
     ".yaml": "config:yaml",
     ".yml": "config:yaml",
 }
-EVIDENCE_PREFIXES = ("vgw/deploy/pipeline/", "vgw/regression/")
+EVIDENCE_PREFIXES = ("vgw/deploy/pipeline/", "vgw/regression/", "vgw/security/")
 VENDOR_SEGMENTS = {"node_modules", "vendor"}
 RELEVANT_GIT_PATHS = (
     "vgw",

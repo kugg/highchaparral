@@ -2,7 +2,7 @@
   "version": 1,
   "allow": [
     {"file":"internal/serviceconfig/ari_peer.go","sha256":"293508b513ce75c998946335e7b5b574f23e4f532f3a719c4dac74eba3282ecb","classification":"default","reason":"public leaf filename derived beside trusted runtime config for authenticated ari","count":1},
-    {"file":"Dockerfile.noll","sha256":"6dda16739f586b0e50aa3e2594d03850512c79adbfb6091676b49cd9cb35fdb5","classification":"default","reason":"unprivileged image default user and no fixed daemon uid","count":1},
+    {"file":"deploy/docker/Dockerfile","sha256":"6dda16739f586b0e50aa3e2594d03850512c79adbfb6091676b49cd9cb35fdb5","classification":"default","reason":"unprivileged image default user and no fixed daemon uid","count":1},
     {"file":"cmd/ari-browser-probe/main.go","sha256":"2b4aa0e501f8287e489cb05fefec7b7ab0bf54a024ec703434f1c2e05ffc27e9","classification":"historical-fixture","reason":"synthetic mode uses authenticated loopback https ari only","count":1},
     {"file":"cmd/ari-browser-probe/regression.go","sha256":"e320386cfbc7a89a1778d693d6b07b1fbf4622359b0e466f18e36725fbe92453","classification":"historical-fixture","reason":"synthetic peer certificate and bounded local ari responses","count":4},
     {"file":"cmd/ari-media-probe/main.go","sha256":"09b4be53737d9e1879246de88dfbc45d75452ce92c1b73fc92e06dc134cd365c","classification":"historical-fixture","reason":"isolated ari media lab port and response bounds","count":5},

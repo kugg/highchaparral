@@ -8,6 +8,8 @@ The project is in early development.
 
 Download a [release](https://github.com/kugg/highchaparral/releases) for Debian or OpenWrt (Linux/amd64). Follow the [package verification and installation guide](packaging/README.md). Packages install `/usr/bin/vgw`.
 
+For a paired VGW and Asterisk container deployment, see the [Docker Compose guide](deploy/docker/README.md).
+
 To build from source on Linux, use the Go version in [packaging/go-version](packaging/go-version):
 
 ```sh
