@@ -1,6 +1,6 @@
 # Security
 
-Start with the [VGW threat model](THREAT_MODEL.md) for deployment assumptions, call permissions and design review.
+Start with the [VGW threat model](../../security.md) for deployment assumptions, call permissions and design review.
 
 ## Historical evidence
 

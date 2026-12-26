@@ -11,7 +11,7 @@ VGW protects local telephony equipment by terminating provider SIP and RTP. Its 
 | Direct ATA experiment, [PR #133](https://github.com/kugg/highchaparral/pull/133), `cmd/direct` | One fixed ATA → VGW over UDP on an isolated voice LAN. | Register and call extension 8 for local PCMA echo. No Asterisk, provider credentials or external route. Physical compatibility remains unverified. |
 | Direct provider calling, proposed | ATA ↔ VGW ↔ provider, with independent SIP dialogs and RTP sessions. | Disabled until the call controls below exist. Inbound and outbound routing require separate decisions. |
 
-The [Compose example](../deploy/docker/compose.yaml) starts the account test. It shares Asterisk's network namespace and publishes no ports by default. Review every override. A diagram of the proposed direct path does not describe this deployment.
+The [Compose example](vgw/deploy/docker/compose.yaml) starts the account test. It shares Asterisk's network namespace and publishes no ports by default. Review every override. A diagram of the proposed direct path does not describe this deployment.
 
 ## Assets and trust boundaries
 
@@ -50,4 +50,4 @@ When a PR changes a listener, peer, credential, call route, media path or deploy
 3. What must the operator change, and what happens if configuration is missing?
 4. Which positive and negative tests cover the change? Which assumptions still need a real device?
 
-[Component contracts](../claims.json) describe specific controls and their tests. ARI and BYOK results apply only to paths that execute those controls. Update relevant contracts and tests when responsibility moves. Record hardware observations separately from simulated results.
+[Component contracts](vgw/claims.json) describe specific controls and their tests. ARI and BYOK results apply only to paths that execute those controls. Update relevant contracts and tests when responsibility moves. Record hardware observations separately from simulated results.

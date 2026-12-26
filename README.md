@@ -8,7 +8,7 @@ SIP provider <-> VGW (Go) <-> Asterisk <-> ATA <-> analog phone
 
 VGW terminates external SIP and RTP rather than forwarding raw provider traffic to Asterisk. It uses Asterisk's REST Interface (ARI) and a separate RTP stream on the internal side.
 
-The project is in early development. See the [threat model](vgw/security/THREAT_MODEL.md) for deployment assumptions and call permissions.
+The project is in early development. See the [threat model](security.md) for deployment assumptions and call permissions.
 
 ## Install
 
