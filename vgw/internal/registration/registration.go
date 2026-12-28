@@ -107,7 +107,7 @@ func Run(ctx context.Context, c Config) error {
 	}
 	quiet := safesip.Logger
 	ua, err := sipgo.NewUA(sipgo.WithUserAgenTLSConfig(tlsConfig),
-		sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(quiet)),
+		sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(quiet), sip.WithTransportLayerReadFilter(safesip.StreamGuard())),
 		sipgo.WithUserAgentTransactionLayerOptions(
 			sip.WithTransactionLayerLogger(quiet),
 			sip.WithTransactionLayerUnhandledResponseHandler(func(*sip.Response) {}),

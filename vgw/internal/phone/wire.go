@@ -75,6 +75,7 @@ func openWire(ctx context.Context, bind, peer netip.AddrPort, trust *tls.Config,
 	parser := sip.NewParser()
 	parser.MaxMessageLength = 8 << 10
 	ingress := rate.NewLimiter(80, 32)
+	stream := safesip.StreamGuard()
 	filter := func(props sip.TransportReadProps, data []byte) ([]byte, error) {
 		if props.RemoteAddr.String() != peer.String() || !ingress.Allow() {
 			if trust != nil {
@@ -101,6 +102,9 @@ func openWire(ctx context.Context, bind, peer netip.AddrPort, trust *tls.Config,
 					return nil, nil
 				}
 			}
+		}
+		if trust != nil {
+			return stream(props, data)
 		}
 		return data, nil
 	}

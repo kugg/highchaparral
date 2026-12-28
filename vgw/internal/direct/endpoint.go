@@ -51,7 +51,7 @@ func parseOffer(raw []byte, peer netip.AddrPort, codec media.Codec) (netip.AddrP
 	payload := strconv.Itoa(int(codec.PayloadType))
 	mapping := "a=rtpmap:" + payload + " " + strings.ToUpper(codec.Name) + "/8000"
 	lines := bytes.Split(raw[:len(raw)-2], []byte("\r\n"))
-	if len(lines) < 6 || string(lines[0]) != "v=0" || string(lines[4]) != "t=0 0" {
+	if len(lines) < 6 || string(lines[0]) != "v=0" || !safesip.ValidOrigin(string(lines[1]), string(lines[2])) || string(lines[4]) != "t=0 0" {
 		return netip.AddrPort{}, false
 	}
 	seen := make(map[string]bool)

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"example.com/ata/voip-gateway/internal/safesip"
 	"github.com/pion/rtp"
 	"github.com/pion/srtp/v3"
 	"github.com/zaf/g711"
@@ -52,8 +53,8 @@ func checkSDP(body []byte, codec uint8, secure bool, allowed []netip.Addr) (medi
 		return result, false
 	}
 	lines := strings.Split(raw, "\r\n")
-	if len(lines) < 6 || len(lines) > 12 || lines[0] != "v=0" || !strings.HasPrefix(lines[1], "o=") ||
-		!strings.HasPrefix(lines[2], "s=") || lines[4] != "t=0 0" {
+	if len(lines) < 6 || len(lines) > 12 || lines[0] != "v=0" ||
+		!safesip.ValidOrigin(lines[1], lines[2]) || lines[4] != "t=0 0" {
 		return result, false
 	}
 	for _, line := range lines {

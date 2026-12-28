@@ -141,7 +141,7 @@ func Call(ctx context.Context, p Profile, c byok.Credentials, callID string,
 	}
 	ua, e := sipgo.NewUA(sipgo.WithUserAgenTLSConfig(&tls.Config{
 		MinVersion: tls.VersionTLS12, RootCAs: p.Roots, ServerName: p.TLSName,
-	}), sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(safesip.Logger)),
+	}), sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(safesip.Logger), sip.WithTransportLayerReadFilter(safesip.StreamGuard())),
 		sipgo.WithUserAgentTransactionLayerOptions(sip.WithTransactionLayerLogger(safesip.Logger),
 			sip.WithTransactionLayerUnhandledResponseHandler(func(*sip.Response) {})))
 	if e != nil {
