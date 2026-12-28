@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -182,6 +183,8 @@ type bench struct {
 	contact       sip.Uri
 	local         netip.AddrPort
 	state         string
+	stop          context.CancelFunc
+	done          <-chan error
 }
 
 func listenUDP(t *testing.T) *net.UDPConn {
@@ -243,6 +246,10 @@ func fixtureReadTLS(r *bufio.Reader) ([]byte, error) {
 }
 
 func newBench(t *testing.T, codec uint8, providerExpiry int) bench {
+	return startBench(t, codec, providerExpiry, false, nil)
+}
+
+func startBench(t *testing.T, codec uint8, providerExpiry int, restricted bool, debug io.Writer) bench {
 	t.Helper()
 	serverTrust, clientTrust := tlsFixture(t)
 	tcp, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.AddrPortFrom(loopback, 0)))
@@ -269,7 +276,10 @@ func newBench(t *testing.T, codec uint8, providerExpiry int) bench {
 		return buf[:n], err
 	}
 	b.ata.write = func(data []byte) error { _, err := ata.WriteToUDPAddrPort(data, b.local); return err }
-	b.state = t.TempDir()
+	b.state, err = filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(b.state, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -279,11 +289,18 @@ func newBench(t *testing.T, codec uint8, providerExpiry int) bench {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	b.stop, b.done = cancel, done
+	h, err := newHealth(b.state, restricted, debug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, local, peer := b.state, b.local, b.ata.addr
 	go func() {
+		defer close(done)
 		done <- runLine(ctx, linePolicy{
-			bind: netip.AddrPortFrom(loopback, 0), codec: codec,
-			provider: serviceconfig.Config{UpstreamHost: "provider.test", UpstreamUsername: "fixture-account", UpstreamPassword: "provider-only-fixture"},
-			config: serviceconfig.CallLine{Bind: b.local, ATA: b.ata.addr, User: testUser, Password: testPassword,
+			bind: netip.AddrPortFrom(loopback, 0), codec: codec, health: h, office: true, marker: filepath.Join(state, "registration.active"),
+			provider: serviceconfig.Config{UpstreamHost: "registrar.test", UpstreamTLSName: "provider.test", UpstreamUsername: "fixture-account", UpstreamPassword: "provider-only-fixture"},
+			config: serviceconfig.CallLine{Bind: local, ATA: peer, User: testUser, Password: testPassword, RegistrationOnly: restricted,
 				Extension: testExtension, Media: []netip.Addr{loopback}, Dial: []string{testDial}},
 		}, clientTrust, providerAddr, ledger, nil)
 	}()
@@ -315,7 +332,8 @@ func newBench(t *testing.T, codec uint8, providerExpiry int) bench {
 		return err
 	}}
 	reg := b.provider.request(t, sip.REGISTER)
-	if reg.Contact() == nil || reg.Contact().Address.User != testExtension || reg.To().Address.User != testExtension || reg.Recipient.User != "" {
+	if reg.Contact() == nil || reg.Contact().Address.User != testExtension || reg.To().Address.User != testExtension || reg.Recipient.User != "" ||
+		reg.Recipient.Host != "provider.test" || reg.To().Address.Host != "provider.test" || reg.GetHeader("Expires").Value() != "0" || reg.Contact().Address.UriParams.GetOr("line", "") == "" {
 		t.Fatal("registration did not use configured AOR and dedicated Contact")
 	}
 	b.contact = reg.Contact().Address
@@ -324,12 +342,15 @@ func newBench(t *testing.T, codec uint8, providerExpiry int) bench {
 	res.AppendHeader(sip.NewHeader("WWW-Authenticate", ch))
 	b.provider.send(t, res)
 	reg = b.provider.request(t, sip.REGISTER)
-	if reg.GetHeader("Authorization") == nil {
+	if reg.GetHeader("Authorization") == nil || reg.GetHeader("Expires").Value() != "0" {
 		t.Fatal("persistent provider flow did not authenticate REGISTER")
 	}
-	res = testReply(reg, 200, nil, sip.Uri{})
-	res.AppendHeader(sip.NewHeader("Expires", strconv.Itoa(providerExpiry)))
-	b.provider.send(t, res)
+	b.provider.send(t, testReply(reg, 200, nil, sip.Uri{}))
+	reg = b.provider.request(t, sip.REGISTER)
+	if reg.Contact().Address.String() != b.contact.String() || reg.GetHeader("Authorization") == nil || reg.GetHeader("Expires").Value() == "0" {
+		t.Fatal("registration lost the queried Contact or authentication")
+	}
+	b.provider.send(t, grantReply(reg, providerExpiry))
 	return b
 }
 
@@ -500,7 +521,7 @@ func TestProviderRegistrationRefreshStaysOnFlow(t *testing.T) {
 	if reg.Contact() == nil || reg.Contact().Address.String() != b.contact.String() || reg.CSeq().SeqNo <= 3 {
 		t.Fatal("refresh changed Contact or did not advance registration CSeq")
 	}
-	b.provider.send(t, testReply(reg, 200, nil, sip.Uri{}))
+	b.provider.send(t, grantReply(reg, 90))
 }
 
 func TestPersistentCallsRefusePlainProviderMediaAndUnlistedNumbers(t *testing.T) {

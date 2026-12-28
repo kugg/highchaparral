@@ -1,6 +1,7 @@
 package serviceconfig
 
 import (
+	"log/slog"
 	"net/netip"
 	"os"
 	"regexp"
@@ -11,16 +12,19 @@ import (
 // CallLine is an explicitly provisioned direct ATA profile. Its password is
 // independent of the upstream account. It is never a deployment default.
 type CallLine struct {
-	Bind, ATA      netip.AddrPort
-	User, Password string
-	Codec          string
-	Extension      string
-	Media          []netip.Addr
-	Dial           []string
+	Bind, ATA        netip.AddrPort
+	User, Password   string
+	Codec            string
+	Extension        string
+	Media            []netip.Addr
+	Dial             []string
+	RegistrationOnly bool
 }
 
-func (CallLine) String() string   { return "vgw call line [redacted]" }
-func (CallLine) GoString() string { return "serviceconfig.CallLine{redacted}" }
+func (CallLine) String() string               { return "vgw call line [redacted]" }
+func (CallLine) GoString() string             { return "serviceconfig.CallLine{redacted}" }
+func (CallLine) LogValue() slog.Value         { return slog.StringValue("vgw call line [redacted]") }
+func (CallLine) MarshalJSON() ([]byte, error) { return nil, reject() }
 
 var digits = regexp.MustCompile(`^[0-9]{2,15}$`)
 var linePassword = regexp.MustCompile(`^[!-~]{20,128}$`)
@@ -31,7 +35,13 @@ func (c CallLine) Valid() bool {
 	}
 	if !lineAddress(c.Bind) || !lineAddress(c.ATA) || c.Bind.Addr() == c.ATA.Addr() ||
 		!digits.MatchString(c.User) || !linePassword.MatchString(c.Password) || !digits.MatchString(c.Extension) ||
-		(c.Codec != "pcma" && c.Codec != "pcmu") || len(c.Media) == 0 || len(c.Media) > 4 || len(c.Dial) == 0 || len(c.Dial) > 8 {
+		(c.Codec != "pcma" && c.Codec != "pcmu") {
+		return false
+	}
+	if c.RegistrationOnly {
+		return len(c.Media) == 0 && len(c.Dial) == 0
+	}
+	if len(c.Media) == 0 || len(c.Media) > 4 || len(c.Dial) == 0 || len(c.Dial) > 8 {
 		return false
 	}
 	for i, addr := range c.Media {
@@ -75,6 +85,13 @@ func parseCallLine(raw []byte) (CallLine, error) {
 		return CallLine{}, reject()
 	}
 	result.User, result.Password, result.Codec, result.Extension = values[2], values[3], values[4], values[5]
+	if values[6] == "none" && values[8] == "none" {
+		result.RegistrationOnly = true
+		if !result.Valid() {
+			return CallLine{}, reject()
+		}
+		return result, nil
+	}
 	for _, value := range strings.Split(values[6], ",") {
 		addr, err := netip.ParseAddr(value)
 		if err != nil {
