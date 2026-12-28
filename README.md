@@ -6,7 +6,7 @@ VGW is a Go gateway that lets you use a SIP provider without exposing Asterisk o
 SIP provider <-> VGW <-> Asterisk <-> ATA <-> analog phone
 ```
 
-The project is in early development.
+The project is in early development. See the [threat model](security.md) for deployment assumptions and call permissions.
 
 ## Install
 
