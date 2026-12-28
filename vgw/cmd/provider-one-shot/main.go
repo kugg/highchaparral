@@ -367,7 +367,7 @@ func oneCall(ctx context.Context, c config) (result outcome, category string) {
 	quiet := safesip.Logger
 	ua, err := sipgo.NewUA(sipgo.WithUserAgenTLSConfig(&tls.Config{
 		MinVersion: tls.VersionTLS12, RootCAs: c.roots, ServerName: c.tlsName,
-	}), sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(quiet)),
+	}), sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(quiet), sip.WithTransportLayerReadFilter(safesip.StreamGuard())),
 		sipgo.WithUserAgentTransactionLayerOptions(sip.WithTransactionLayerLogger(quiet),
 			sip.WithTransactionLayerUnhandledResponseHandler(func(*sip.Response) {})))
 	if err != nil {

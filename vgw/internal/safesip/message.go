@@ -2,11 +2,14 @@ package safesip
 
 import (
 	"bytes"
+	"regexp"
 	"strconv"
 	"unicode/utf8"
 
 	"github.com/emiago/sipgo/sip"
 )
+
+var callID = regexp.MustCompile(`^[A-Za-z0-9.!_%+@~-]{1,128}$`)
 
 // Envelope checks fields the downstream dialog library assumes are present.
 // Do not dispatch a partially parsed request or response to the application.
@@ -17,7 +20,7 @@ func Envelope(m sip.Message) bool {
 		}
 	}
 	return m.Via() != nil && m.From() != nil && m.To() != nil && m.CallID() != nil &&
-		len(m.CallID().Value()) > 0 && len(m.CallID().Value()) <= 128 && m.CSeq() != nil &&
+		callID.MatchString(m.CallID().Value()) && m.CSeq() != nil &&
 		m.CSeq().SeqNo > 0 && m.CSeq().SeqNo < 1<<31 && m.GetHeaders("Content-Length")[0].Value() == strconv.Itoa(len(m.Body()))
 }
 

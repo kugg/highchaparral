@@ -65,6 +65,14 @@ func StreamGuard() sip.TransportReadFilter {
 				if msg.StatusCode < 100 || msg.StatusCode > 699 {
 					return nil, errFrame
 				}
+				// These are the only transaction types initiated by our TLS
+				// clients. sipgo then matches the branch and method; the
+				// application additionally matches the original dialog.
+				switch msg.CSeq().MethodName {
+				case sip.REGISTER, sip.INVITE, sip.CANCEL, sip.BYE, sip.OPTIONS:
+				default:
+					return nil, errFrame
+				}
 			case *sip.Request:
 				if msg.Method != msg.CSeq().MethodName {
 					return nil, errFrame
