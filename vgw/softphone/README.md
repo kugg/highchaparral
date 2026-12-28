@@ -62,8 +62,9 @@ nonce and numeric `e-` extension through the PBX SIP leg. This requires
 an authenticated same-origin reservation handler, a verified PBX route
 that extracts the nonce, and a call-capable VGW provider/ARI/media service
 with bounded teardown. `cmd/vgw --serve-byok` contains a call-capable
-browser BYOK bridge that uses **Asterisk ARI**; the distinct `--serve`
-mode is **REGISTER-only**. The public source lacks a turn-key, independently
+browser BYOK bridge that uses **Asterisk ARI**. The distinct `--serve`
+mode maintains REGISTER and optionally supports a [fixed ATA line](../docs/persistent-calling.md).
+The public source lacks a turn-key, independently
 verified deployment of the browser+PBX+CGI+VGW chain. Do not enable
 `eventphoneEnabled` merely because the page builds or an internal call
 works. Eventphone BYOK requests require HTTPS; plain HTTP localhost

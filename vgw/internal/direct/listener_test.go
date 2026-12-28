@@ -17,14 +17,14 @@ import (
 )
 
 func TestEchoListener(t *testing.T) {
-	for _, codec := range []media.Codec{media.CodecAudioAlaw} {
+	for _, codec := range []media.Codec{media.CodecAudioAlaw, media.CodecAudioUlaw} {
 		t.Run(codec.Name, func(t *testing.T) {
-			testListener(t, codec)
+			testListener(t, codec, codec.PayloadType == media.CodecAudioUlaw.PayloadType)
 		})
 	}
 }
 
-func testListener(t *testing.T, codec media.Codec) {
+func testListener(t *testing.T, codec media.Codec, gatewayHangsUp bool) {
 	socket := func() *net.UDPConn {
 		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 		if err != nil {
@@ -45,7 +45,7 @@ func testListener(t *testing.T, codec media.Codec) {
 	defer cancel()
 	done := make(chan error, 1)
 	const password = "only-for-testing"
-	go func() { done <- serveEcho(ctx, bind, peer, "101", password, codec) }()
+	go func() { done <- serveEcho(ctx, bind, peer, "101", password, codec, 2*time.Second) }()
 	target := "sip:" + bind.String()
 	tag := ""
 	branch := 0
@@ -73,9 +73,12 @@ func testListener(t *testing.T, codec media.Codec) {
 		t.Helper()
 		phone.SetReadDeadline(time.Now().Add(2 * time.Second))
 		for {
-			n, _, err := phone.ReadFromUDP(buf[:])
+			n, from, err := phone.ReadFromUDPAddrPort(buf[:])
 			if err != nil {
 				t.Fatal(err)
+			}
+			if from != bind {
+				t.Fatal("SIP response did not come from the listener socket")
 			}
 			msg, err := sip.ParseMessage(buf[:n])
 			if err != nil {
@@ -162,12 +165,41 @@ func testListener(t *testing.T, codec media.Codec) {
 	}
 	echo(1)
 	send("INVITE", 4, "", redirect)
+	send("INVITE", 5, "", redirect+"a=rtcp:35000\r\n")
+	send("INVITE", 6, "", redirect+"m=audio 35002 RTP/AVP 8\r\n")
+	send("INVITE", 7, "Route: <sip:other.invalid>\r\n", redirect)
+	send("BYE", 8, "Record-Route: <sip:other.invalid>\r\n", "")
 	send("BYE", 5, "", redirect)
 	other.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 	if _, _, err := other.ReadFromUDP(buf[:]); err == nil {
 		t.Fatal("redirect received media")
 	}
 	echo(2)
-	send("BYE", 6, "", "")
+	if gatewayHangsUp {
+		phone.SetReadDeadline(time.Now().Add(4 * time.Second))
+		for {
+			n, from, err := phone.ReadFromUDPAddrPort(buf[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := sip.ParseMessage(buf[:n])
+			if err != nil {
+				t.Fatal(err)
+			}
+			bye, ok := msg.(*sip.Request)
+			if !ok || bye.Method != sip.BYE {
+				continue
+			}
+			if from != bind || bye.Recipient.Host != peer.Addr().String() || bye.Recipient.Port != int(peer.Port()) {
+				t.Fatal("gateway did not send BYE from the fixed listener to the ATA")
+			}
+			res := sip.NewResponseFromRequest(bye, sip.StatusOK, "OK", nil)
+			if _, err := phone.WriteToUDPAddrPort([]byte(res.String()), bind); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	send("BYE", 9, "", "")
 	read("BYE", 200)
 }

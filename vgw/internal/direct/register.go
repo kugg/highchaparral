@@ -8,6 +8,10 @@ import (
 	"github.com/emiago/sipgo/sip"
 )
 
+func (l *LineRegistration) Respond(req *sip.Request, bind, peer netip.AddrPort, now time.Time) *sip.Response {
+	return l.reg.response(req, bind, peer, now)
+}
+
 func (r *registrar) response(req *sip.Request, bind, peer netip.AddrPort, now time.Time) *sip.Response {
 	reply := func(code int, reason string) *sip.Response {
 		return sip.NewResponseFromRequest(req, code, reason, nil)

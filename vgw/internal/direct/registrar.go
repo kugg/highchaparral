@@ -20,6 +20,16 @@ type registrar struct {
 	until    time.Time
 }
 
+// LineRegistration supplies the same fixed-endpoint registration lease to
+// the persistent calling service. A lease is not authority to originate a call.
+type LineRegistration struct{ reg registrar }
+
+func NewLineRegistration(user, password string) *LineRegistration {
+	return &LineRegistration{reg: registrar{user: user, password: password}}
+}
+
+func (l *LineRegistration) Active(now time.Time) bool { return l.reg.active(now) }
+
 const realm = "vgw"
 
 func challenge(nonce string) *digest.Challenge {

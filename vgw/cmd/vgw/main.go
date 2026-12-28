@@ -1,7 +1,5 @@
-// Command vgw is the provider-neutral service entry point. It currently
-// implements only bounded SIP/TLS REGISTER. Inbound/ATA/ARI call bridging,
-// Contact policy and ambiguous-BYE recovery remain RELEASE BLOCKERS;
-// never package this as a full provider-capable APU service yet.
+// Command vgw maintains SIP/TLS registration. A separately provisioned
+// call line enables persistent provider and ATA dialogs in the same service.
 package main
 
 import (
@@ -18,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	callstate "example.com/ata/voip-gateway/internal/byok"
+	"example.com/ata/voip-gateway/internal/phone"
 	"example.com/ata/voip-gateway/internal/registration"
 	"example.com/ata/voip-gateway/internal/serviceconfig"
 )
@@ -73,16 +73,25 @@ func run(args []string, out io.Writer) (runErr error) {
 	flags.SetOutput(io.Discard) // never reflect an argv string containing a credential
 	runtimeFlags := serviceconfig.BindRuntimeFlags(flags, serviceconfig.DefaultRuntimeOptions())
 	check := flags.Bool("check-config", false, "verify fixed service config without contacting provider")
-	serve := flags.Bool("serve", false, "register with reviewed upstream SIP/TLS provider")
+	serve := flags.Bool("serve", false, "maintain upstream SIP/TLS registration; --call-config enables calling")
+	callConfig := flags.String("call-config", "", "protected persistent ATA call-line profile")
+	office := flags.Bool("office-account", false, "use the dedicated office SIP profile without PBX credentials")
+	registerOnly := flags.Bool("registration-only", false, "authenticate both endpoints with all calls disabled")
+	debug := flags.Bool("debug", false, "write bounded redacted line diagnostics to stderr")
 	byok := flags.Bool("serve-byok", false, "run one-at-a-time browser BYOK softphone service")
 	testCheck := flags.Bool("test-register-check", false, "check owner-only development credential shape offline")
 	testOnce := flags.Bool("test-register-once", false, "one bounded development REGISTER and Unregister; no INVITE")
 	testStatus := flags.Bool("test-register-status", false, "read fixed-category one-use development result")
 	if flags.Parse(args) != nil || flags.NArg() != 0 ||
+		((*office || *registerOnly || *debug) && *callConfig == "") ||
+		(*callConfig != "" && !*serve && !*check) ||
 		(boolInt(*check)+boolInt(*serve)+boolInt(*byok)+boolInt(*testCheck)+boolInt(*testOnce)+boolInt(*testStatus) > 1) {
 		return errors.New("unsupported vgw operation; no network used")
 	}
 	defaultPath := serviceconfig.Path
+	if *office {
+		defaultPath = serviceconfig.OfficePath
+	}
 	if *byok {
 		defaultPath = serviceconfig.BYOKPath
 	}
@@ -106,9 +115,33 @@ func run(args []string, out io.Writer) (runErr error) {
 	if *byok {
 		return runBYOK(out, options)
 	}
-	c, err := serviceconfig.ReadWithOptions(options) // trusted --config, private owner checks before parsing
+	var c serviceconfig.Config
+	var extension string
+	if *office {
+		account, readErr := serviceconfig.ReadOfficeWithOptions(options)
+		if readErr != nil || options.OfficePort != serviceconfig.DefaultOfficePort {
+			return errors.New("dedicated office profile unavailable")
+		}
+		extension = account.Extension
+		c = serviceconfig.Config{UpstreamHost: account.Registrar, UpstreamTLSName: account.TLSName,
+			UpstreamPort: options.OfficePort, UpstreamUsername: account.AuthUser,
+			UpstreamPassword: string(account.Password), CAOnly: true}
+		account.Clear()
+	} else {
+		c, err = serviceconfig.ReadWithOptions(options)
+	}
 	if err != nil {
 		return errors.New("owner-private vgw config unavailable")
+	}
+	var line serviceconfig.CallLine
+	if *callConfig != "" {
+		line, err = serviceconfig.ReadCallLine(options, *callConfig)
+		explicitState := false
+		flags.Visit(func(f *flag.Flag) { explicitState = explicitState || f.Name == "state-dir" })
+		if err != nil || line.Password == c.UpstreamPassword || line.RegistrationOnly != *registerOnly ||
+			(*office && line.Extension != extension) || !explicitState || options.StateDir == serviceconfig.DefaultRuntimeOptions().StateDir {
+			return errors.New("persistent call-line profile unavailable")
+		}
 	}
 	roots, err := x509.SystemCertPool()
 	if err != nil || roots == nil {
@@ -156,24 +189,40 @@ func run(args []string, out io.Writer) (runErr error) {
 	if err != nil {
 		return errors.New("reviewed SIP bind address unavailable")
 	}
-	// Only REGISTER/refresh/unregister is present. No INVITE/voice/provider
-	// call can be triggered by this entry point; release gate stays closed.
-	if err := registration.RunUpstreamObserved(ctx, c, roots, local, func() error {
-		// Fixed signal only after the SIP transaction receives the
-		// provider's successful REGISTER response. The deploy stage owns
-		// the output file and must check the process is still alive.
-		_, err := fmt.Fprintln(out, "VGW_REGISTER_ACCEPTED")
+	seenRegister, seenRefresh := false, false
+	observe := func(refreshed bool) error {
+		category := "VGW_REGISTER_ACCEPTED"
+		if refreshed {
+			if seenRefresh {
+				return nil
+			}
+			seenRefresh, category = true, "VGW_REGISTER_REFRESHED"
+		} else {
+			if seenRegister {
+				return nil
+			}
+			seenRegister = true
+		}
+		_, err := fmt.Fprintln(out, category)
 		if err == nil {
-			err = serviceconfig.WriteLogCategory(logFile, "VGW_REGISTER_ACCEPTED")
+			err = serviceconfig.WriteLogCategory(logFile, category)
 		}
 		return err
-	}, func() error {
-		_, err := fmt.Fprintln(out, "VGW_REGISTER_REFRESHED")
-		if err == nil {
-			err = serviceconfig.WriteLogCategory(logFile, "VGW_REGISTER_REFRESHED")
+	}
+	if *callConfig != "" {
+		if !serviceconfig.TrustedAncestors(options.StateDir, options.UID) {
+			return errors.New("persistent call-state directory unavailable")
 		}
-		return err
-	}); err != nil {
+		ledger, err := callstate.OpenDirectJournal(options.StateDir)
+		if err != nil {
+			return errors.New("persistent call journal unavailable or unsettled")
+		}
+		defer ledger.Close()
+		return phone.Run(ctx, c, roots, local, line, ledger, observe, phone.Options{
+			Debug: *debug, RuntimeDir: options.RuntimeDir, StateDir: options.StateDir, Office: *office,
+		})
+	}
+	if err := registration.RunUpstreamObserved(ctx, c, roots, local, func() error { return observe(false) }, func() error { return observe(true) }); err != nil {
 		return errors.New("vgw registration unavailable; no call retry")
 	}
 	return nil

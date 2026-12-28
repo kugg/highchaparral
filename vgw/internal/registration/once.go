@@ -32,7 +32,7 @@ func RegisterOnce(ctx context.Context, c Config) (OneShotResult, error) {
 	defer active.Store(false)
 	quiet := safesip.Logger
 	ua, err := sipgo.NewUA(sipgo.WithUserAgenTLSConfig(c.TLS),
-		sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(quiet)),
+		sipgo.WithUserAgentTransportLayerOptions(sip.WithTransportLayerLogger(quiet), sip.WithTransportLayerReadFilter(safesip.StreamGuard())),
 		sipgo.WithUserAgentTransactionLayerOptions(
 			sip.WithTransactionLayerLogger(quiet),
 			sip.WithTransactionLayerUnhandledResponseHandler(func(*sip.Response) {})))

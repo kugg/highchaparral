@@ -34,7 +34,7 @@ vgw --check-config
 vgw --serve
 ```
 
-This mode maintains registration only.
+This command maintains registration. To enable incoming and outgoing calls with a fixed ATA, add the protected call-line profile described in the [persistent calling guide](docs/persistent-calling.md).
 
 ### Test an account with the WebRTC softphone
 

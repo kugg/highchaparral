@@ -247,9 +247,46 @@
       "preserves": ["Each phase can load a new, valid intent file and exact-limit inputs."],
       "bug_classes": ["fixture-input-rebinding"],
       "fences": ["VGW-FENCE-FIXTURE-INPUT"]
+    },
+    {
+      "id": "VGW-LINE-BINDING-001",
+      "statement": "Each persistent line requires a current authenticated provider Contact on the registered TLS flow and a separate fixed ATA Digest lease. Registration-only mode cannot initiate or relay calls. Unconfirmed removal requires reconciliation.",
+      "preserves": ["The same handset and provider can renew and unregister without a call."],
+      "bug_classes": ["unauthenticated-peer", "unsafe-recovery", "credential-exposure"],
+      "fences": ["VGW-FENCE-LINE-BINDING", "VGW-FENCE-TLS"]
+    },
+    {
+      "id": "VGW-LINE-MEDIA-001",
+      "statement": "Pin both legs to their authorized endpoints. Require authenticated provider SRTP and bridge only decoded call-owned audio, never remote SIP, SDP, RTP or RTCP structures.",
+      "preserves": ["Two-way G.711 voice on permitted calls and local echo with either configured codec."],
+      "bug_classes": ["unvalidated-media-address", "untrusted-event-admission", "stuck-call-state"],
+      "fences": ["VGW-FENCE-LINE-MEDIA", "VGW-FENCE-SIP-ADMISSION"]
     }
   ],
   "fences": [
+    {
+      "id": "VGW-FENCE-LINE-BINDING", "kind": "hard", "mechanism": "test", "check": "vgw-line-binding",
+      "controls": [
+        {"path":"internal/phone/binding_test.go", "selector":"func TestAuthenticatedRegistrationOnly(", "introduced":{"repository":"kugg/highchaparral","ref":"1a709a11396bfa68fd631d09467368f54a390bc9","path":"vgw/internal/phone/binding_test.go"}},
+        {"path":"internal/phone/binding_test.go", "selector":"func TestUnconfirmedRegistrationRemovalPreservesMarker(", "introduced":{"repository":"kugg/highchaparral","ref":"1a709a11396bfa68fd631d09467368f54a390bc9","path":"vgw/internal/phone/binding_test.go"}}
+      ]
+    },
+    {
+      "id": "VGW-FENCE-LINE-MEDIA", "kind": "hard", "mechanism": "test", "check": "vgw-line-media",
+      "controls": [
+        {"path":"internal/phone/service_test.go", "selector":"func TestPersistentCallsBothDirections(", "introduced":{"repository":"kugg/highchaparral","ref":"6e8614c7eac26e1972c8b6a58f9095f683b63234","path":"vgw/internal/phone/service_test.go"}},
+        {"path":"internal/phone/service_test.go", "selector":"func TestPersistentCallsRefusePlainProviderMediaAndUnlistedNumbers(", "introduced":{"repository":"kugg/highchaparral","ref":"6e8614c7eac26e1972c8b6a58f9095f683b63234","path":"vgw/internal/phone/service_test.go"}},
+        {"path":"internal/direct/peerudp_test.go", "selector":"func TestEchoMediaUsesSeparateFixedRTPAndRTCPSockets(", "introduced":{"repository":"kugg/highchaparral","ref":"6e8614c7eac26e1972c8b6a58f9095f683b63234","path":"vgw/internal/direct/peerudp_test.go"}}
+      ]
+    },
+    {
+      "id": "VGW-FENCE-SIP-ADMISSION", "kind": "hard", "mechanism": "test", "check": "vgw-sip-admission",
+      "controls": [
+        {"path":"internal/safesip/message_test.go", "selector":"func TestBoundedEnvelope(", "introduced":{"repository":"kugg/highchaparral","ref":"0f29041e49705a6f1d6e428ec5c3390adc629383","path":"vgw/internal/safesip/message_test.go"}},
+        {"path":"internal/provider/leg_test.go", "selector":"func TestBrowserAdmissionPrecedesRemoteMedia(", "introduced":{"repository":"kugg/highchaparral","ref":"0f29041e49705a6f1d6e428ec5c3390adc629383","path":"vgw/internal/provider/leg_test.go"}},
+        {"path":"internal/provider/leg_test.go", "selector":"func TestRejectedProviderAnswerSettlesSIPWithoutAdmittingMedia(", "introduced":{"repository":"kugg/highchaparral","ref":"1be3d37d18bef8eaaba498523d92aaccdb88943a","path":"vgw/internal/provider/leg_test.go"}}
+      ]
+    },
     {
       "id": "VGW-FENCE-FIXTURE-SCRIPTS",
       "kind": "hard",

@@ -21,6 +21,10 @@ func TestDefaultDryRunAndBadArgumentsDoNotEchoCredentials(t *testing.T) {
 		{"--serve", "--check-config"},
 		{"--serve", "--serve-byok"},
 		{"--check-config", "--serve-byok"},
+		{"--serve-byok", "--call-config=/etc/fixture-only"},
+		{"--serve", "--registration-only"},
+		{"--debug"},
+		{"--office-account", "--check-config"},
 		{"--serve", "unexpected"},
 	} {
 		err := run(args, &stdout)
@@ -54,6 +58,35 @@ func TestCheckConfigFromRootlessPrivatePathWithoutEtcOrProvider(t *testing.T) {
 	}
 	if _, err := os.Lstat(logPath); !os.IsNotExist(err) {
 		t.Fatal("offline config check opened a log or listener")
+	}
+	line := filepath.Join(directory, "line.config")
+	lineText := "ATA_BIND=192.168.10.1:5060\nATA_PEER=192.168.10.2:5060\nATA_USER=1001\n" +
+		"ATA_PASSWORD=synthetic-fixture-only-phrase\nATA_CODEC=pcma\nPROVIDER_EXTENSION=2001\n" +
+		"PROVIDER_MEDIA_IPV4=192.0.2.30\nPROVIDER_MEDIA_PROFILE=sdes-aes128-sha1-80\nDIAL_ALLOW=2002\n"
+	if err := os.WriteFile(line, []byte(lineText), 0600); err != nil {
+		t.Fatal("fixture call line could not be provisioned")
+	}
+	out.Reset()
+	if err := run(append(args, "--call-config="+line), &out); err == nil || out.Len() != 0 {
+		t.Fatal("persistent calling accepted an implicit state directory")
+	}
+	if err := run(append(args, "--call-config="+line, "--state-dir="+filepath.Join(directory, "call-state")), &out); err != nil || !strings.Contains(out.String(), "syntax PASS") {
+		t.Fatal("valid persistent calling configuration failed offline validation")
+	}
+	account := filepath.Join(directory, "office.config")
+	if err := os.WriteFile(account, []byte("Server/Registrar: pbx-epvpn-voip.eventphone.de\nAuthUser: 2001\nPassword: synthetic-provider-only\nExtension: 2001\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lineText = strings.NewReplacer("192.0.2.30", "none", "DIAL_ALLOW=2002", "DIAL_ALLOW=none").Replace(lineText)
+	if err := os.WriteFile(line, []byte(lineText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	officeArgs := []string{"--check-config", "--config=" + account, "--call-config=" + line, "--office-account", "--state-dir=" + filepath.Join(directory, "call-state")}
+	if run(officeArgs, &out) == nil {
+		t.Fatal("registration-only profile was allowed in call mode")
+	}
+	if err := run(append(officeArgs, "--registration-only", "--debug"), &out); err != nil {
+		t.Fatal("office profile should not need ARI")
 	}
 	out.Reset()
 	if err := run(append(args, "--run-uid=0001"), &out); err == nil || out.Len() != 0 {

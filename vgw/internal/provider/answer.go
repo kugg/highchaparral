@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"example.com/ata/voip-gateway/internal/safesip"
 	"github.com/emiago/sipgo/sip"
 )
 
@@ -18,7 +19,7 @@ func (p Profile) checkAnswer(res *sip.Response) error {
 	}
 	lines := strings.Split(string(res.Body()), "\r\n")
 	if len(lines) < 7 || lines[len(lines)-1] != "" || lines[0] != "v=0" ||
-		!strings.HasPrefix(lines[1], "o=") || !strings.HasPrefix(lines[2], "s=") ||
+		!safesip.ValidOrigin(lines[1], lines[2]) ||
 		!strings.HasPrefix(lines[3], "c=IN IP4 ") || lines[4] != "t=0 0" {
 		return refuse()
 	}

@@ -25,20 +25,33 @@ func valid(a netip.AddrPort) bool {
 	return a.Port() != 0 && a.Addr().Is4() && a.Addr().IsPrivate()
 }
 
-// Only accept a single PCMA stream addressed to the configured handset.
-func offer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
+// Select capabilities explicitly. Device names and User-Agent are untrusted.
+func localCodec(name string) (media.Codec, error) {
+	switch name {
+	case "pcma":
+		return media.CodecAudioAlaw, nil
+	case "pcmu":
+		return media.CodecAudioUlaw, nil
+	default:
+		return media.Codec{}, errors.New("unsupported local codec")
+	}
+}
+
+func offer(raw []byte, peer netip.AddrPort, codec media.Codec) (netip.AddrPort, bool) {
 	if !valid(peer) {
 		return netip.AddrPort{}, false
 	}
-	return parseOffer(raw, peer)
+	return parseOffer(raw, peer, codec)
 }
 
-func parseOffer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
+func parseOffer(raw []byte, peer netip.AddrPort, codec media.Codec) (netip.AddrPort, bool) {
 	if len(raw) > 2<<10 || !bytes.HasSuffix(raw, []byte("\r\n")) {
 		return netip.AddrPort{}, false
 	}
+	payload := strconv.Itoa(int(codec.PayloadType))
+	mapping := "a=rtpmap:" + payload + " " + strings.ToUpper(codec.Name) + "/8000"
 	lines := bytes.Split(raw[:len(raw)-2], []byte("\r\n"))
-	if len(lines) < 6 || string(lines[0]) != "v=0" || string(lines[4]) != "t=0 0" {
+	if len(lines) < 6 || string(lines[0]) != "v=0" || !safesip.ValidOrigin(string(lines[1]), string(lines[2])) || string(lines[4]) != "t=0 0" {
 		return netip.AddrPort{}, false
 	}
 	seen := make(map[string]bool)
@@ -55,7 +68,7 @@ func parseOffer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
 			return netip.AddrPort{}, false
 		}
 		if line[0] == 'a' && !bytes.Equal(line, []byte("a=sendrecv")) &&
-			!bytes.Equal(line, []byte("a=rtpmap:8 PCMA/8000")) && !bytes.Equal(line, []byte("a=ptime:20")) {
+			!bytes.EqualFold(line, []byte(mapping)) && !bytes.Equal(line, []byte("a=ptime:20")) {
 			return netip.AddrPort{}, false
 		}
 	}
@@ -65,7 +78,7 @@ func parseOffer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
 		return netip.AddrPort{}, false
 	}
 	f := strings.Fields(sd.Value("m"))
-	if len(f) != 4 || f[0] != "audio" || f[2] != "RTP/AVP" || f[3] != "8" {
+	if len(f) != 4 || f[0] != "audio" || f[2] != "RTP/AVP" || f[3] != payload {
 		return netip.AddrPort{}, false
 	}
 	port, err := strconv.ParseUint(f[1], 10, 16)
@@ -77,17 +90,42 @@ func parseOffer(raw []byte, peer netip.AddrPort) (netip.AddrPort, bool) {
 
 // ServeEcho provides a local call to extension 8 on an isolated voice LAN.
 // Source filtering is not authentication. There is no upstream dial path.
-func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password string) error {
+func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password, codecName string) error {
+	codec, err := localCodec(codecName)
+	if err != nil {
+		return err
+	}
 	if !valid(bind) || !valid(peer) || bind.Addr() == peer.Addr() {
 		return errors.New("distinct private IPv4 endpoints required")
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil || !onVoiceLink(addrs, bind.Addr(), peer.Addr()) {
+		return errors.New("ATA must share the configured voice interface subnet")
 	}
 	if !regexp.MustCompile(`^[0-9]{1,16}$`).MatchString(user) || !regexp.MustCompile(`^[!-~]{16,128}$`).MatchString(password) {
 		return errors.New("invalid local account")
 	}
-	return serveEcho(ctx, bind, peer, user, password, media.CodecAudioAlaw)
+	return serveEcho(ctx, bind, peer, user, password, codec, 30*time.Second)
 }
 
-func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password string, codec media.Codec) error {
+func onVoiceLink(addrs []net.Addr, local, peer netip.Addr) bool {
+	onLink := false
+	for _, addr := range addrs {
+		prefix, err := netip.ParsePrefix(addr.String())
+		if err != nil {
+			continue
+		}
+		if prefix.Addr() == peer {
+			return false
+		}
+		if prefix.Addr() == local && prefix.Contains(peer) {
+			onLink = true
+		}
+	}
+	return onLink
+}
+
+func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password string, codec media.Codec, duration time.Duration) error {
 	r := registrar{user: user, password: password}
 	var active atomic.Pointer[echoDialog]
 	ua, err := sipgo.NewUA(sipgo.WithUserAgentTransportLayerOptions(
@@ -96,6 +134,12 @@ func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password st
 		return err
 	}
 	defer ua.Close()
+	socket, err := listenPeerUDP(bind, peer)
+	if err != nil {
+		return err
+	}
+	defer socket.Close()
+	defer context.AfterFunc(ctx, func() { _ = socket.Close() })()
 	server, err := sipgo.NewServer(ua, sipgo.WithServerLogger(safesip.Logger))
 	if err != nil {
 		return err
@@ -106,17 +150,16 @@ func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password st
 		}
 	})
 	d := diago.NewDiago(ua, diago.WithServer(server), diago.WithLogger(safesip.Logger),
-		diago.WithTransport(diago.Transport{Transport: "udp", RewriteContact: true, BindHost: bind.Addr().String(), BindPort: int(bind.Port())}),
-		diago.WithMediaConfig(diago.MediaConfig{Codecs: []media.Codec{codec}}))
+		diago.WithTransport(diago.Transport{Transport: "udp", RewriteContact: true, BindHost: bind.Addr().String(), BindPort: int(bind.Port())}))
 	var busy atomic.Bool
-	return d.Serve(ctx, func(dialog *diago.DialogServerSession) {
+	d.HandleFunc(func(dialog *diago.DialogServerSession) {
 		req := dialog.InviteRequest
 		if req.Source() != peer.String() || req.Recipient.User != "8" ||
 			req.From() == nil || req.From().Address.User != user || !r.active(time.Now()) {
 			_ = dialog.Respond(sip.StatusForbidden, "Forbidden", nil)
 			return
 		}
-		dst, ok := parseOffer(req.Body(), peer)
+		dst, ok := parseOffer(req.Body(), peer, codec)
 		if !ok {
 			_ = dialog.Respond(sip.StatusNotAcceptableHere, "Not Acceptable Here", nil)
 			return
@@ -126,25 +169,28 @@ func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password st
 			return
 		}
 		defer busy.Store(false)
+		session, err := listenEchoMedia(bind.Addr(), dst, codec)
+		if err != nil {
+			_ = dialog.Respond(sip.StatusTemporarilyUnavailable, "Temporarily Unavailable", nil)
+			return
+		}
+		defer session.Close()
 		active.Store(&echoDialog{id: dialog.ID, seq: req.CSeq().SeqNo})
 		defer active.Store(nil)
-		dm, err := dialog.Answer(diago.AnswerOptions{})
-		if err != nil {
+		// Signal with an answer built from the already-approved codec and
+		// bound sockets. Do not let Answer reopen unguarded media sockets.
+		if err := dialog.RespondSDP(session.LocalSDP(true)); err != nil {
 			return
 		}
-		session := dm.MediaSession()
-		if session == nil || session.Raddr.String() != dst.String() {
+		rtp := media.NewRTPSession(session)
+		defer rtp.MonitorClose()
+		if rtp.MonitorBackground() != nil {
 			return
 		}
-		reader, err := dm.AudioReader()
-		if err != nil {
-			return
-		}
-		writer, err := dm.AudioWriter()
-		if err != nil {
-			return
-		}
-		if session.StopRTP(1, 30*time.Second) != nil {
+		reader := media.NewRTPPacketReaderSession(rtp)
+		writer := media.NewRTPPacketWriterSession(rtp)
+		defer writer.ClockDisable()
+		if session.StopRTP(1, duration) != nil {
 			return
 		}
 		wake := func() { _ = session.StopRTP(1, 0) }
@@ -156,8 +202,7 @@ func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password st
 			if err != nil {
 				return
 			}
-			src, ok := session.ReadRTPFromAddr.(*net.UDPAddr)
-			if !ok || src.String() != dst.String() || n != 160 || dm.RTPPacketReader.PacketHeader.PayloadType != 8 {
+			if n != 160 || reader.PacketHeader.Version != 2 || reader.PacketHeader.PayloadType != codec.PayloadType {
 				continue
 			}
 			if written, err := writer.Write(buf[:n]); err != nil || written != n {
@@ -165,4 +210,5 @@ func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password st
 			}
 		}
 	})
+	return server.ServeUDP(socket)
 }

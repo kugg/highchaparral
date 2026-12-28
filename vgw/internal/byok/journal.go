@@ -37,13 +37,22 @@ func (j *Journal) Close() error {
 // An incomplete begin from power loss/BYE ambiguity blocks ALL future
 // provider calls until separately reviewed; it is never auto-truncated.
 func OpenJournal(dir string) (*Journal, error) {
+	return openJournal(dir, "calls.journal")
+}
+
+// OpenDirectJournal isolates persistent-line settlement from browser BYOK.
+func OpenDirectJournal(dir string) (*Journal, error) {
+	return openJournal(dir, "direct-calls.journal")
+}
+
+func openJournal(dir, name string) (*Journal, error) {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 ||
 		info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
 		return nil, reject()
 	}
-	path := filepath.Join(dir, "calls.journal")
-	fd, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	path := filepath.Join(dir, name)
+	fd, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, reject()
 	}
