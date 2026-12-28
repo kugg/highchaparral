@@ -91,6 +91,34 @@ func TestWrongDialogAndFailedReplyCannotSettle(t *testing.T) {
 	}
 }
 
+func TestRejectedAnswerTeardownRequiresItsTLSFlow(t *testing.T) {
+	req, id := fixtureBye()
+	fence := newTermination()
+	defer fence.end()
+	const peer = "127.0.0.1:5061"
+	fence.bindPeer(id, peer)
+	req.SetSource("127.0.0.1:5062")
+	fence.onBye(req, responseTx{write: func(status int) error {
+		if status != sip.StatusCallTransactionDoesNotExists {
+			t.Fatal("BYE on another flow was accepted")
+		}
+		return nil
+	}})
+	req.SetSource(peer)
+	fence.onBye(req, responseTx{write: func(status int) error {
+		if status != sip.StatusOK {
+			t.Fatal("BYE on the owned flow was refused")
+		}
+		return nil
+	}})
+	if ok, remote := fence.settle(context.Background(), func(context.Context) bool {
+		t.Fatal("an owned BYE did not suppress redundant teardown")
+		return false
+	}); !ok || !remote {
+		t.Fatal("the confirmed peer BYE did not settle the dialog")
+	}
+}
+
 func TestCrossedByeHasOnlyOneLocalOwner(t *testing.T) {
 	fence := newTermination()
 	req, id := fixtureBye()

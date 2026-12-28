@@ -10,8 +10,10 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -31,10 +33,16 @@ import (
 func syntheticProvider(t *testing.T) (Profile, *atomic.Int32, *atomic.Int32) {
 	return syntheticProviderWithAnswer(t, func(_ *diago.DialogServerSession, dm *diago.DialogMedia) {
 		_ = dm.Echo()
-	})
+	}, nil)
 }
 
-func syntheticProviderWithAnswer(t *testing.T, afterAnswer func(*diago.DialogServerSession, *diago.DialogMedia)) (Profile, *atomic.Int32, *atomic.Int32) {
+type rejectedAnswerFixture struct {
+	sdp      string
+	byeCode  int
+	ack, bye atomic.Int32
+}
+
+func syntheticProviderWithAnswer(t *testing.T, afterAnswer func(*diago.DialogServerSession, *diago.DialogMedia), rejected *rejectedAnswerFixture) (Profile, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -99,16 +107,59 @@ func syntheticProviderWithAnswer(t *testing.T, afterAnswer func(*diago.DialogSer
 		}
 		_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusOK, "OK", nil))
 	})
+	var caller atomic.Pointer[diago.DialogServerSession]
+	matches := func(d *diago.DialogServerSession, req *sip.Request, seqOffset uint32) bool {
+		id, err := sip.DialogIDFromRequestUAS(req)
+		return err == nil && d != nil && id == d.ID && req.Transport() == "TLS" &&
+			req.Source() == d.InviteRequest.Source() && req.CSeq() != nil &&
+			req.CSeq().SeqNo == d.InviteRequest.CSeq().SeqNo+seqOffset && len(req.Body()) == 0
+	}
 	d := diago.NewDiago(ua, diago.WithServer(server),
 		diago.WithTransport(diago.Transport{Transport: "tls", BindHost: "127.0.0.1", BindPort: port,
 			TLSConf: &tls.Config{MinVersion: tls.VersionTLS12,
 				Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}}),
 		diago.WithMediaConfig(diago.MediaConfig{Codecs: []media.Codec{media.CodecAudioAlaw}}),
+		diago.WithServerRequestMiddleware(func(next sipgo.RequestHandler) sipgo.RequestHandler {
+			return func(req *sip.Request, tx sip.ServerTransaction) {
+				if rejected != nil && req.Method == sip.ACK && matches(caller.Load(), req, 0) {
+					rejected.ack.Add(1)
+				}
+				next(req, tx)
+			}
+		}),
 		diago.WithLogger(safesip.Logger))
+	if rejected != nil {
+		server.OnBye(func(req *sip.Request, tx sip.ServerTransaction) {
+			dialog := caller.Load()
+			if !matches(dialog, req, 1) {
+				_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Dialog unavailable", nil))
+				return
+			}
+			rejected.bye.Add(1)
+			if rejected.byeCode != sip.StatusOK {
+				_ = tx.Respond(sip.NewResponseFromRequest(req, rejected.byeCode, "Dialog unavailable", nil))
+				return
+			}
+			_ = dialog.ReadBye(req, tx)
+		})
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	if err := d.ServeBackground(ctx, func(dialog *diago.DialogServerSession) {
 		if dialog.InviteRequest.Recipient.User != "1234" {
 			_ = dialog.Respond(sip.StatusNotFound, "Not Found", nil)
+			return
+		}
+		if rejected != nil {
+			caller.Store(dialog)
+			_ = dialog.Respond(sip.StatusSessionInProgress, "Session Progress", []byte(rejected.sdp), sip.NewHeader("Content-Type", "application/sdp"))
+			if dialog.Respond(sip.StatusOK, "OK", []byte(rejected.sdp), sip.NewHeader("Content-Type", "application/sdp")) == nil {
+				// The fixture must not initiate its own BYE and accidentally
+				// satisfy the check for gateway-initiated cleanup.
+				select {
+				case <-dialog.Context().Done():
+				case <-ctx.Done():
+				}
+			}
 			return
 		}
 		if dm, err := dialog.Answer(diago.AnswerOptions{}); err == nil {
@@ -134,7 +185,7 @@ func TestProviderCanSettleAfterPeerInitiatedBye(t *testing.T) {
 		case <-ctx.Done():
 			peerResult <- ctx.Err()
 		}
-	})
+	}, nil)
 	profile.OnAnswer = func(context.Context) error { close(answered); return nil }
 	peerEnded := false
 	profile.OnPeerBye = func() { peerEnded = true }
@@ -258,5 +309,53 @@ func TestSyntheticTLSRejectedInviteRecordsStatusBeforeUnregister(t *testing.T) {
 	}
 	if slices.Contains(stages, byok.InviteAnswered) || slices.Contains(stages, byok.ByeStart) {
 		t.Fatal("rejected INVITE generated false answer/BYE evidence")
+	}
+}
+
+func TestRejectedProviderAnswerSettlesSIPWithoutAdmittingMedia(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		byeCode int
+		wantEnd bool
+	}{
+		{"confirmed", sip.StatusOK, true},
+		{"unconfirmed", sip.StatusCallTransactionDoesNotExists, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testRejectedProviderAnswer(t, tc.byeCode, tc.wantEnd) })
+	}
+}
+
+func testRejectedProviderAnswer(t *testing.T, byeCode int, wantEnd bool) {
+	t.Helper()
+	sink, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	// The observed socket is the implicit RTCP destination.
+	body := fmt.Sprintf("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio %d RTP/AVP 8\r\na=rtpmap:8 PCMU/8000\r\n", sink.LocalAddr().(*net.UDPAddr).Port-1)
+	fixture := &rejectedAnswerFixture{sdp: body, byeCode: byeCode}
+	profile, _, unregister := syntheticProviderWithAnswer(t, nil, fixture)
+	var answered atomic.Bool
+	profile.OnAnswer = func(context.Context) error { answered.Store(true); return nil }
+	var phases []byok.Milestone
+	profile.OnMilestone = func(m byok.Milestone) error { phases = append(phases, m); return nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	creds := byok.Credentials{Identity: "synthetic", Password: []byte("only-for-tests"), Target: "1234"}
+	settled, err := Call(ctx, profile, creds, strings.Repeat("a", 32), make(chan calls.AudioFrame), make(chan calls.AudioFrame))
+	if err == nil || settled || answered.Load() || slices.Contains(phases, byok.InviteAnswered) {
+		t.Fatal("invalid answer admitted")
+	}
+	if fixture.ack.Load() != 1 || fixture.bye.Load() != 1 || unregister.Load() != 1 {
+		t.Fatal("rejected dialog did not receive exactly one ACK and BYE on its TLS flow before unregister")
+	}
+	if slices.Contains(phases, byok.ByeOK) != wantEnd || slices.Contains(phases, byok.ByeRefused) == wantEnd ||
+		errors.Is(err, errDialogEnd) == wantEnd {
+		t.Fatal("incorrect teardown evidence for rejected answer")
+	}
+	_ = sink.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+	if _, _, err := sink.ReadFromUDP(make([]byte, 2048)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("unexpected control traffic or read failure: %v", err)
 	}
 }

@@ -8,8 +8,9 @@ VGW protects local telephony equipment by terminating provider SIP and RTP. Its 
 | --- | --- | --- |
 | Provider registration, `vgw --serve` | VGW registers with the configured provider over TLS. | Maintain an upstream registration only. No local ATA registrar or call route. |
 | Account test, `vgw --serve-byok` | Browser → Asterisk over SIP/WSS. A separate HTTPS handler requests a reservation over a Unix socket. VGW matches the Asterisk ARI event and creates a provider leg. | One matching test call. Asterisk handles WebRTC and its own internal calls. VGW cannot enforce policy on calls that stay inside the PBX. |
-| Direct ATA experiment, [PR #133](https://github.com/kugg/highchaparral/pull/133), `cmd/direct` | One fixed ATA → VGW over UDP on an isolated voice LAN. | Register and call extension 8 for local PCMA echo. No Asterisk, provider credentials or external route. Physical compatibility remains unverified. |
-| Direct provider calling, proposed | ATA ↔ VGW ↔ provider, with independent SIP dialogs and RTP sessions. | Disabled until the call controls below exist. Inbound and outbound routing require separate decisions. |
+| Direct ATA experiment, `cmd/direct` | One fixed ATA → VGW over UDP on an isolated voice LAN. | Register and call extension 8 for local G.711 echo. No provider credentials or external route. |
+| Line registration, `--serve --call-config … --registration-only` | One local Digest registration and one dedicated provider binding over verified TLS. | Validate authentication and renewals. Both incoming and outgoing calls are refused. |
+| Direct provider calling, `--serve --call-config …` | ATA ↔ VGW ↔ provider, with independent SIP dialogs and media sessions. | Requires an explicit dial allowlist and approved provider media endpoints. Enable only after the release checks below. |
 
 The [Compose example](vgw/deploy/docker/compose.yaml) starts the account test. It shares Asterisk's network namespace and publishes no ports by default. Review every override. A diagram of the proposed direct path does not describe this deployment.
 
@@ -26,7 +27,7 @@ Protect provider credentials and credit, local credentials, registration binding
 
 In the browser path, Asterisk handles local signaling and WebRTC. VGW checks the ARI peer, event and one-use reservation before creating a provider call. Removing Asterisk removes that source of call identity and that admission path. The direct listener takes responsibility for parsing local SIP, maintaining bindings, admitting dialogs and controlling media destinations.
 
-Provider SIP and SDP end at VGW in the account test. VGW issues ARI actions on the owned Asterisk channel. The media adapters exchange a local call ID and [fixed-size PCMA frames](vgw/internal/calls/calls.go); the [ARI relay](vgw/internal/asterisk/media.go) builds fresh RTP packets. This replaces packet headers but keeps the encoded audio payload. The provider leg checks the negotiated address and codec before answering Asterisk, after the library has applied the provider answer and started RTCP monitoring. Apply the provider answer policy before remote media setup in this path too.
+Provider SIP and SDP end at VGW in the account test. VGW issues ARI actions on the owned Asterisk channel. The media adapters exchange a local call ID and [fixed-size PCMA frames](vgw/internal/calls/calls.go); the [ARI relay](vgw/internal/asterisk/media.go) builds fresh RTP packets. This replaces packet headers but keeps the encoded audio payload. The [provider answer check](vgw/internal/provider/answer.go) precedes library media setup. An unsuitable successful answer still requires ACK and confirmed teardown on the verified signaling flow. This legacy test uses plaintext RTP; it is not the authenticated direct-provider profile.
 
 ### Direct listener policy in PR #133
 
@@ -34,7 +35,11 @@ VGW applies one policy to every peer. It does not detect the hardware model. REG
 
 For echo calls VGW checks the lease, source IP and port, and From user. INVITE has no independent challenge. A spoofed or compromised endpoint could occupy the echo slot. **These checks do not authorize a billable call.** PR #133 accepts PCMA only. [PR #135](https://github.com/kugg/highchaparral/pull/135) adds an explicit PCMU option per listener. Both use a single codec at 20 ms. A device that cannot meet these requirements may fail to register or carry audio.
 
-The initial offer check does not cover the SIP library's in-dialog re-INVITE and ACK processing, and REGISTER Contact pinning does not constrain INVITE routing or teardown. Before releasing the echo listener beyond an isolated bench, apply the peer and dialog checks before library handlers can update state, reject renegotiation and unexpected SDP in ACK, and pin SIP, RTP and RTCP traffic to approved endpoints for the whole dialog. Invalid requests must leave the listener available for the next valid call.
+The echo listener filters in-dialog messages before library dispatch, rejects renegotiation and unexpected SDP in ACK, and confines SIP, RTP and RTCP to their approved peer endpoints. Invalid requests must leave the listener available for the next valid call.
+
+### Persistent registration
+
+The TLS verification name also identifies the office SIP domain; the configured network registrar can use a different name. Check for an existing binding before adding a Contact. Require a successful Digest transaction and a single owned Contact with positive, bounded expiry on the same connection. Never extend readiness merely because a refresh was sent. Mark ambiguous cleanup for reconciliation. A local registration is a separate, short-lived lease. Both leases must be current before call admission. Redacted debug events may report status codes, grants, retries and lifecycle outcomes, never raw headers or SDP.
 
 ### Device evidence
 
@@ -42,7 +47,7 @@ Record model, hardware revision, firmware, configuration and peer together. A re
 
 | Device | Available evidence | What remains unknown |
 | --- | --- | --- |
-| Cisco ATA 186 | [One isolated bench](https://github.com/kugg/ATA-tools#readme) with SIP 3.1(0) and a specific profile demonstrated registration, ringing and two-way RTP with Asterisk. | Direct VGW Digest, renewal, Contact formatting and PCMA negotiation still need a device test. |
+| Cisco ATA 186 | SIP 3.1(0) registered with a pre-release direct listener on an isolated bench and renewed the 60-second grant after 52 seconds. | Full persistent-service interoperability, SDP, audio and teardown with a real provider need separate checks. |
 | Cisco SPA112 | In scope for a separate hardware check. No direct VGW result recorded. | Verify each configured line’s identity, source port, renewal, codec and hangup behavior. Keep the 186 results separate. |
 | Linksys PAP2 | [MAME research](https://github.com/kugg/ATA-tools/blob/main/docs/pap2-mame-reproduction.md) records an emulator trace from an image marked BAD_DUMP. | No physical device is available. Use synthetic cases or sanitized prior observations. Direct SIP behavior remains unverified. Do not apply Cisco firmware or profile procedures. |
 
@@ -50,7 +55,7 @@ For any other model or firmware, start with unknown compatibility. Never grant w
 
 ### What test fixtures prove
 
-- The direct Go tests exercise synthetic REGISTER and initial SDP validation. They do not exercise the running listener's dialog updates, RTP/RTCP or teardown. A hardware compatibility result needs a separate device test.
+- The direct Go tests exercise registration, the running listener, dialog changes, peer-bound sockets and teardown. Persistent-line fixtures use a synthetic TLS provider and UDP ATA. Neither substitutes for checking an actual account and handset.
 - `cmd/lab-peer` exercises one synthetic SIP dialog without registration or audio. `cmd/handset-check` relies on an existing authenticated Asterisk endpoint. Neither exercises direct ATA registration.
 - Keep shared policy tests separate from device regressions. For each device case, record the model, firmware, peer, sanitized observation and expected outcome. Label simulated, emulated and physical results separately. Test the observed quirk alongside a rejected unsafe variant.
 

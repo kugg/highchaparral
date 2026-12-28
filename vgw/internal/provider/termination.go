@@ -14,6 +14,7 @@ import (
 type termination struct {
 	mu           sync.Mutex
 	id           dialogIdentity
+	peerSource   string // nonempty when teardown must stay on the original flow
 	localClaimed bool
 	sealed       bool
 	peer         *peerBye
@@ -54,9 +55,14 @@ func newTermination() *termination {
 }
 
 func (t *termination) bind(id dialogIdentity) {
+	t.bindPeer(id, "")
+}
+
+func (t *termination) bindPeer(id dialogIdentity, source string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.id = id
+	t.peerSource = source
 }
 
 // onBye runs on the outbound TLS UA, which never starts a SIP listener.
@@ -70,7 +76,7 @@ func (t *termination) onBye(req *sip.Request, tx sip.ServerTransaction) {
 		return
 	}
 	t.mu.Lock()
-	if t.id != id || t.sealed || t.peer != nil {
+	if t.id != id || (t.peerSource != "" && t.peerSource != req.Source()) || t.sealed || t.peer != nil {
 		t.mu.Unlock()
 		_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Dialog unavailable", nil))
 		return
