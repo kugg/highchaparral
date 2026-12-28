@@ -16,7 +16,8 @@ including the unmodified [MPL 2.0 diago library](https://github.com/emiago/diago
 The packages have no maintainer scripts, service units, or configuration.
 The site owns its non-root identity, configuration, [ARI trust](../docs/ari-peer-provisioning.md),
 service definition, and persistent state. `--serve-byok` supports the browser
-BYOK flow; `--serve` is registration-only. For a service already in use,
+BYOK flow; `--serve` maintains registration and can use a separately
+provisioned [persistent call line](../docs/persistent-calling.md). For a service already in use,
 follow its host's update and rollback controller rather than overwriting
 its executable with a package-manager install. The public `.deb` does not
 contain the separate Noll office entry point.

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"net"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -38,12 +37,32 @@ func localCodec(name string) (media.Codec, error) {
 }
 
 func offer(raw []byte, peer netip.AddrPort, codec media.Codec) (netip.AddrPort, bool) {
-	if !valid(peer) || len(raw) > 2<<10 || !bytes.HasSuffix(raw, []byte("\r\n")) {
+	if !valid(peer) {
+		return netip.AddrPort{}, false
+	}
+	return parseOffer(raw, peer, codec)
+}
+
+func parseOffer(raw []byte, peer netip.AddrPort, codec media.Codec) (netip.AddrPort, bool) {
+	if len(raw) > 2<<10 || !bytes.HasSuffix(raw, []byte("\r\n")) {
 		return netip.AddrPort{}, false
 	}
 	payload := strconv.Itoa(int(codec.PayloadType))
 	mapping := "a=rtpmap:" + payload + " " + strings.ToUpper(codec.Name) + "/8000"
-	for _, line := range bytes.Split(raw[:len(raw)-2], []byte("\r\n")) {
+	lines := bytes.Split(raw[:len(raw)-2], []byte("\r\n"))
+	if len(lines) < 6 || string(lines[0]) != "v=0" || string(lines[4]) != "t=0 0" {
+		return netip.AddrPort{}, false
+	}
+	seen := make(map[string]bool)
+	for i, line := range lines {
+		if len(line) < 2 || (i < 6 && line[0] != "vosctm"[i]) || (i >= 6 && line[0] != 'a') {
+			return netip.AddrPort{}, false
+		}
+		key := strings.ToLower(string(line))
+		if seen[key] {
+			return netip.AddrPort{}, false
+		}
+		seen[key] = true
 		if len(line) < 2 || line[1] != '=' || bytes.ContainsAny(line, "\r\n\x00") {
 			return netip.AddrPort{}, false
 		}
@@ -62,7 +81,7 @@ func offer(raw []byte, peer netip.AddrPort, codec media.Codec) (netip.AddrPort, 
 		return netip.AddrPort{}, false
 	}
 	port, err := strconv.ParseUint(f[1], 10, 16)
-	if err != nil || port < 1<<10 || port%2 != 0 || uint16(port) == peer.Port() {
+	if err != nil || port < 1<<10 || port%2 != 0 || uint16(port) == peer.Port() || uint16(port)+1 == peer.Port() {
 		return netip.AddrPort{}, false
 	}
 	return netip.AddrPortFrom(peer.Addr(), uint16(port)), true
@@ -81,12 +100,24 @@ func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password, c
 	if !regexp.MustCompile(`^[0-9]{1,16}$`).MatchString(user) || !regexp.MustCompile(`^[!-~]{16,128}$`).MatchString(password) {
 		return errors.New("invalid local account")
 	}
+	return serveEcho(ctx, bind, peer, user, password, codec, 30*time.Second)
+}
+
+func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password string, codec media.Codec, duration time.Duration) error {
 	r := registrar{user: user, password: password}
-	ua, err := sipgo.NewUA()
+	var active atomic.Pointer[echoDialog]
+	ua, err := sipgo.NewUA(sipgo.WithUserAgentTransportLayerOptions(
+		sip.WithTransportLayerReadFilter(echoFilter(bind, peer, user, &active))))
 	if err != nil {
 		return err
 	}
 	defer ua.Close()
+	socket, err := listenPeerUDP(bind, peer)
+	if err != nil {
+		return err
+	}
+	defer socket.Close()
+	defer context.AfterFunc(ctx, func() { _ = socket.Close() })()
 	server, err := sipgo.NewServer(ua, sipgo.WithServerLogger(safesip.Logger))
 	if err != nil {
 		return err
@@ -97,17 +128,16 @@ func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password, c
 		}
 	})
 	d := diago.NewDiago(ua, diago.WithServer(server), diago.WithLogger(safesip.Logger),
-		diago.WithTransport(diago.Transport{Transport: "udp", BindHost: bind.Addr().String(), BindPort: int(bind.Port())}),
-		diago.WithMediaConfig(diago.MediaConfig{Codecs: []media.Codec{codec}}))
+		diago.WithTransport(diago.Transport{Transport: "udp", RewriteContact: true, BindHost: bind.Addr().String(), BindPort: int(bind.Port())}))
 	var busy atomic.Bool
-	return d.Serve(ctx, func(dialog *diago.DialogServerSession) {
+	d.HandleFunc(func(dialog *diago.DialogServerSession) {
 		req := dialog.InviteRequest
 		if req.Source() != peer.String() || req.Recipient.User != "8" ||
 			req.From() == nil || req.From().Address.User != user || !r.active(time.Now()) {
 			_ = dialog.Respond(sip.StatusForbidden, "Forbidden", nil)
 			return
 		}
-		dst, ok := offer(req.Body(), peer, codec)
+		dst, ok := parseOffer(req.Body(), peer, codec)
 		if !ok {
 			_ = dialog.Respond(sip.StatusNotAcceptableHere, "Not Acceptable Here", nil)
 			return
@@ -117,23 +147,28 @@ func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password, c
 			return
 		}
 		defer busy.Store(false)
-		dm, err := dialog.Answer(diago.AnswerOptions{})
+		session, err := listenEchoMedia(bind.Addr(), dst, codec)
 		if err != nil {
+			_ = dialog.Respond(sip.StatusTemporarilyUnavailable, "Temporarily Unavailable", nil)
 			return
 		}
-		session := dm.MediaSession()
-		if session == nil || session.Raddr.String() != dst.String() {
+		defer session.Close()
+		active.Store(&echoDialog{id: dialog.ID, seq: req.CSeq().SeqNo})
+		defer active.Store(nil)
+		// Signal with an answer built from the already-approved codec and
+		// bound sockets. Do not let Answer reopen unguarded media sockets.
+		if err := dialog.RespondSDP(session.LocalSDP(true)); err != nil {
 			return
 		}
-		reader, err := dm.AudioReader()
-		if err != nil {
+		rtp := media.NewRTPSession(session)
+		defer rtp.MonitorClose()
+		if rtp.MonitorBackground() != nil {
 			return
 		}
-		writer, err := dm.AudioWriter()
-		if err != nil {
-			return
-		}
-		if session.StopRTP(1, 30*time.Second) != nil {
+		reader := media.NewRTPPacketReaderSession(rtp)
+		writer := media.NewRTPPacketWriterSession(rtp)
+		defer writer.ClockDisable()
+		if session.StopRTP(1, duration) != nil {
 			return
 		}
 		wake := func() { _ = session.StopRTP(1, 0) }
@@ -145,8 +180,7 @@ func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password, c
 			if err != nil {
 				return
 			}
-			src, ok := session.ReadRTPFromAddr.(*net.UDPAddr)
-			if !ok || src.String() != dst.String() || n != 160 || dm.RTPPacketReader.PacketHeader.PayloadType != codec.PayloadType {
+			if n != 160 || reader.PacketHeader.Version != 2 || reader.PacketHeader.PayloadType != codec.PayloadType {
 				continue
 			}
 			if written, err := writer.Write(buf[:n]); err != nil || written != n {
@@ -154,4 +188,5 @@ func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password, c
 			}
 		}
 	})
+	return server.ServeUDP(socket)
 }

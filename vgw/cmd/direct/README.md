@@ -16,6 +16,8 @@ After registration, dial 8 for a 30-second echo check. Offer one codec at 20 ms 
 
 For a phone configured for G.711 μ-law, use the same command with `pcmu` after the ATA address. Select the codec by line configuration. Each listener serves one fixed peer. This setting affects local echo only.
 
+SIP replies and hangup use the configured ATA address and port. The ATA must send RTP from the address and port in its offer and use the next port for RTCP. Echo does not learn replacement endpoints during the call. When testing a phone, check registration and renewal, echo audio, and hangup both from the phone and after the gateway's timeout.
+
 ## Device coverage
 
 | Target | Test plan |

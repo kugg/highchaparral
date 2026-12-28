@@ -8,6 +8,10 @@ import (
 	"github.com/emiago/sipgo/sip"
 )
 
+func (l *LineRegistration) Respond(req *sip.Request, bind, peer netip.AddrPort, now time.Time) *sip.Response {
+	return l.reg.response(req, bind, peer, now)
+}
+
 func (r *registrar) response(req *sip.Request, bind, peer netip.AddrPort, now time.Time) *sip.Response {
 	reply := func(code int, reason string) *sip.Response {
 		return sip.NewResponseFromRequest(req, code, reason, nil)
@@ -45,7 +49,9 @@ func (r *registrar) response(req *sip.Request, bind, peer netip.AddrPort, now ti
 			res.AppendHeader(sip.NewHeader("Min-Expires", "60"))
 			return res
 		}
-		seconds = int(min(n, 60))
+		if n == 0 {
+			seconds = 0
+		}
 	}
 	h := req.GetHeader("Authorization")
 	if h == nil || !r.register(now, req.Recipient.String(), h.Value(), seconds) {
