@@ -243,7 +243,22 @@ func runDialog(ctx context.Context, dg *diago.Diago, ending *termination, p Prof
 		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	defer call.Close()
-	med, e := call.Invite(inviteCtx, diago.InviteClientOptions{Username: username, Password: password, OnResponse: p.checkAnswer})
+	var rejected *sip.Response
+	med, e := call.Invite(inviteCtx, diago.InviteClientOptions{
+		Username: username, Password: password,
+		OnResponse: func(res *sip.Response) error {
+			// EarlyMediaDetect is disabled. Provisional SDP does not open media
+			// and does not interrupt the wait for the final answer.
+			if !res.IsSuccess() {
+				return nil
+			}
+			if err := p.checkAnswer(res); err != nil {
+				rejected = res
+				return err
+			}
+			return nil
+		},
+	})
 	if e == nil && (med == nil || call.InviteResponse == nil) {
 		e = refuse()
 	}
@@ -255,6 +270,17 @@ func runDialog(ctx context.Context, dg *diago.Diago, ending *termination, p Prof
 	if e != nil {
 		_ = mark(inviteFailureMilestone(e))
 		_ = mark(byok.InviteRefused)
+		if rejected != nil {
+			started := mark(byok.ByeStart)
+			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			byeOK = endRejectedAnswer(stop, call.DialogClientSession, rejected, ending)
+			cancel()
+			if !byeOK {
+				_ = mark(byok.ByeRefused)
+				return false, false, milestonesOK, errors.Join(errDialogEnd, refuse())
+			}
+			milestonesOK = mark(byok.ByeOK) && started
+		}
 		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	defer func() {

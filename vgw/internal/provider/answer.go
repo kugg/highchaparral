@@ -9,15 +9,10 @@ import (
 )
 
 // sipgo calls this before Diago applies the answer or starts RTCP.
-// No early media, alternate control address, or secondary stream.
+// Only called for the final answer: no alternate control address or secondary stream.
 func (p Profile) checkAnswer(res *sip.Response) error {
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		if res.StatusCode < 200 && len(res.Body()) != 0 {
-			return refuse()
-		}
-		return nil
-	}
-	if len(res.GetHeaders("Content-Type")) != 1 || !strings.EqualFold(res.GetHeader("Content-Type").Value(), "application/sdp") ||
+	if !res.IsSuccess() || len(res.GetHeaders("Content-Type")) != 1 ||
+		!strings.EqualFold(res.GetHeader("Content-Type").Value(), "application/sdp") ||
 		len(res.Body()) > 4096 {
 		return refuse()
 	}
