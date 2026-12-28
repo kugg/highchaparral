@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -84,8 +83,8 @@ func openWire(ctx context.Context, bind, peer netip.AddrPort, trust *tls.Config,
 			return nil, nil
 		}
 		if trust == nil {
-			msg, err := parser.ParseSIP(data)
-			if err != nil || !sipHeaders(msg) {
+			msg := safesip.Datagram(data)
+			if msg == nil || !sipHeaders(msg) {
 				return nil, nil
 			}
 			if req, ok := msg.(*sip.Request); ok {
@@ -284,14 +283,7 @@ func (w *wire) respond(tx sip.ServerTransaction, res *sip.Response) error {
 }
 
 func sipHeaders(m sip.Message) bool {
-	for _, h := range []string{"Via", "From", "To", "Call-ID", "CSeq", "Content-Length"} {
-		if len(m.GetHeaders(h)) != 1 {
-			return false
-		}
-	}
-	return m.Via() != nil && m.From() != nil && m.To() != nil && m.CallID() != nil && m.CSeq() != nil &&
-		m.CSeq().SeqNo != 0 && m.CSeq().SeqNo < 1<<31 && isCallID(m.CallID().Value()) &&
-		m.GetHeaders("Content-Length")[0].Value() == strconv.Itoa(len(m.Body()))
+	return safesip.Envelope(m) && isCallID(m.CallID().Value())
 }
 
 func fixedDialogProfile(m sip.Message) bool {

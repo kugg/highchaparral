@@ -327,6 +327,7 @@ func TestRejectedProviderAnswerSettlesSIPWithoutAdmittingMedia(t *testing.T) {
 
 func testRejectedProviderAnswer(t *testing.T, byeCode int, wantEnd bool) {
 	t.Helper()
+	t.Parallel()
 	sink, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -354,8 +355,37 @@ func testRejectedProviderAnswer(t *testing.T, byeCode int, wantEnd bool) {
 		errors.Is(err, errDialogEnd) == wantEnd {
 		t.Fatal("incorrect teardown evidence for rejected answer")
 	}
-	_ = sink.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+	// Retain the socket for a complete reporting interval after cleanup.
+	_ = sink.SetReadDeadline(time.Now().Add(5500 * time.Millisecond))
 	if _, _, err := sink.ReadFromUDP(make([]byte, 2048)); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("unexpected control traffic or read failure: %v", err)
+	}
+}
+
+func TestBrowserAdmissionPrecedesRemoteMedia(t *testing.T) {
+	t.Parallel()
+	sink, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	sdp := fmt.Sprintf("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio %d RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\n", sink.LocalAddr().(*net.UDPAddr).Port-1)
+	fixture := &rejectedAnswerFixture{sdp: sdp, byeCode: sip.StatusOK}
+	p, _, unreg := syntheticProviderWithAnswer(t, nil, fixture)
+	var denied bool
+	p.OnAnswer = func(ctx context.Context) error {
+		denied = true
+		_ = sink.SetReadDeadline(time.Now().Add(5500 * time.Millisecond))
+		if _, _, err := sink.ReadFromUDP(make([]byte, 2048)); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Error("media activated before admission")
+		}
+		return errors.New("fixture refuses answer")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	creds := byok.Credentials{Identity: "synthetic", Password: []byte("only-for-tests"), Target: "1234"}
+	settled, err := Call(ctx, p, creds, strings.Repeat("a", 32), make(chan calls.AudioFrame), make(chan calls.AudioFrame))
+	if settled || err == nil || !denied || fixture.ack.Load() != 1 || fixture.bye.Load() != 1 || unreg.Load() != 1 {
+		t.Fatal("admission refusal did not settle signaling without media")
 	}
 }

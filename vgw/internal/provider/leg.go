@@ -247,14 +247,38 @@ func runDialog(ctx context.Context, dg *diago.Diago, ending *termination, p Prof
 	med, e := call.Invite(inviteCtx, diago.InviteClientOptions{
 		Username: username, Password: password,
 		OnResponse: func(res *sip.Response) error {
+			if res == nil || !safesip.Envelope(res) || res.CSeq().MethodName != sip.INVITE ||
+				call.InviteRequest.CSeq() == nil || res.CSeq().SeqNo != call.InviteRequest.CSeq().SeqNo ||
+				call.InviteRequest.CallID() == nil || res.CallID().Value() != call.InviteRequest.CallID().Value() {
+				return refuse()
+			}
 			// EarlyMediaDetect is disabled. Provisional SDP does not open media
 			// and does not interrupt the wait for the final answer.
 			if !res.IsSuccess() {
 				return nil
 			}
-			if err := p.checkAnswer(res); err != nil {
+			if identity(res, false) == (dialogIdentity{}) || p.checkAnswer(res) != nil || inviteCtx.Err() != nil {
 				rejected = res
-				return err
+				return refuse()
+			}
+			// Returning nil authorizes Diago to apply RemoteSDP and start
+			// RTCP. Complete application admission before that transition.
+			if !mark(byok.InviteAnswered) {
+				rejected = res
+				return refuse()
+			}
+			answerCtx, cancelAnswer := context.WithCancel(inviteCtx)
+			defer cancelAnswer()
+			stopAnswer := context.AfterFunc(ending.ending, cancelAnswer)
+			defer stopAnswer()
+			if ending.ending.Err() != nil || (p.OnAnswer != nil && p.OnAnswer(answerCtx) != nil) || answerCtx.Err() != nil {
+				_ = mark(byok.BrowserRefused)
+				rejected = res
+				return refuse()
+			}
+			if !mark(byok.BrowserAnswered) {
+				rejected = res
+				return refuse()
 			}
 			return nil
 		},
@@ -311,9 +335,6 @@ func runDialog(ctx context.Context, dg *diago.Diago, ending *termination, p Prof
 			err = errors.Join(errDialogEnd, err)
 		}
 	}()
-	if !mark(byok.InviteAnswered) {
-		return byeOK, mediaOK, milestonesOK, refuse()
-	}
 	session := med.MediaSession()
 	if session == nil || session.Raddr.IP.To4() == nil || session.Raddr.Port < 1 ||
 		(!p.allowLoopback && (session.Raddr.IP.IsPrivate() || session.Raddr.IP.IsLoopback() ||
@@ -330,18 +351,6 @@ func runDialog(ctx context.Context, dg *diago.Diago, ending *termination, p Prof
 	}
 	writer, e := med.AudioWriter()
 	if e != nil {
-		return byeOK, mediaOK, milestonesOK, refuse()
-	}
-	answerCtx, cancelAnswer := context.WithCancel(ctx)
-	stopAnswer := context.AfterFunc(ending.ending, cancelAnswer)
-	answerOK := ending.ending.Err() == nil && (p.OnAnswer == nil || p.OnAnswer(answerCtx) == nil)
-	stopAnswer()
-	cancelAnswer()
-	if !answerOK {
-		_ = mark(byok.BrowserRefused)
-		return byeOK, mediaOK, milestonesOK, refuse()
-	}
-	if !mark(byok.BrowserAnswered) {
 		return byeOK, mediaOK, milestonesOK, refuse()
 	}
 	rtpCtx, stopRTP := context.WithCancel(ctx)

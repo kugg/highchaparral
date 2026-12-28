@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -97,10 +98,31 @@ func ServeEcho(ctx context.Context, bind, peer netip.AddrPort, user, password, c
 	if !valid(bind) || !valid(peer) || bind.Addr() == peer.Addr() {
 		return errors.New("distinct private IPv4 endpoints required")
 	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil || !onVoiceLink(addrs, bind.Addr(), peer.Addr()) {
+		return errors.New("ATA must share the configured voice interface subnet")
+	}
 	if !regexp.MustCompile(`^[0-9]{1,16}$`).MatchString(user) || !regexp.MustCompile(`^[!-~]{16,128}$`).MatchString(password) {
 		return errors.New("invalid local account")
 	}
 	return serveEcho(ctx, bind, peer, user, password, codec, 30*time.Second)
+}
+
+func onVoiceLink(addrs []net.Addr, local, peer netip.Addr) bool {
+	onLink := false
+	for _, addr := range addrs {
+		prefix, err := netip.ParsePrefix(addr.String())
+		if err != nil {
+			continue
+		}
+		if prefix.Addr() == peer {
+			return false
+		}
+		if prefix.Addr() == local && prefix.Contains(peer) {
+			onLink = true
+		}
+	}
+	return onLink
 }
 
 func serveEcho(ctx context.Context, bind, peer netip.AddrPort, user, password string, codec media.Codec, duration time.Duration) error {

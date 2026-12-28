@@ -1,12 +1,11 @@
 package direct
 
 import (
-	"bytes"
 	"net/netip"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
+	"example.com/ata/voip-gateway/internal/safesip"
 	"github.com/emiago/sipgo/sip"
 )
 
@@ -22,24 +21,11 @@ func echoFilter(bind, peer netip.AddrPort, user string, active *atomic.Pointer[e
 		if info.RemoteAddr.String() != peer.String() || len(data) > 8192 {
 			return nil, nil
 		}
-		msg, err := sip.ParseMessage(data)
-		if err != nil {
+		msg := safesip.Datagram(data)
+		if msg == nil || len(msg.GetHeaders("Route")) != 0 || len(msg.GetHeaders("Record-Route")) != 0 {
 			return nil, nil
 		}
-		_, body, ok := bytes.Cut(data, []byte("\r\n\r\n"))
-		if !ok || !bytes.Equal(body, msg.Body()) {
-			return nil, nil
-		}
-		for _, name := range []string{"Via", "From", "To", "Call-ID", "CSeq", "Content-Length"} {
-			if len(msg.GetHeaders(name)) != 1 {
-				return nil, nil
-			}
-		}
-		if msg.GetHeaders("Content-Length")[0].Value() != strconv.Itoa(len(body)) ||
-			len(msg.GetHeaders("Route")) != 0 || len(msg.GetHeaders("Record-Route")) != 0 ||
-			msg.From() == nil || msg.To() == nil || msg.CSeq() == nil {
-			return nil, nil
-		}
+		body := msg.Body()
 		call := active.Load()
 		req, ok := msg.(*sip.Request)
 		if !ok {

@@ -165,6 +165,10 @@ func testListener(t *testing.T, codec media.Codec, gatewayHangsUp bool) {
 	}
 	echo(1)
 	send("INVITE", 4, "", redirect)
+	send("INVITE", 5, "", redirect+"a=rtcp:35000\r\n")
+	send("INVITE", 6, "", redirect+"m=audio 35002 RTP/AVP 8\r\n")
+	send("INVITE", 7, "Route: <sip:other.invalid>\r\n", redirect)
+	send("BYE", 8, "Record-Route: <sip:other.invalid>\r\n", "")
 	send("BYE", 5, "", redirect)
 	other.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 	if _, _, err := other.ReadFromUDP(buf[:]); err == nil {
@@ -196,6 +200,6 @@ func testListener(t *testing.T, codec media.Codec, gatewayHangsUp bool) {
 			return
 		}
 	}
-	send("BYE", 6, "", "")
+	send("BYE", 9, "", "")
 	read("BYE", 200)
 }
