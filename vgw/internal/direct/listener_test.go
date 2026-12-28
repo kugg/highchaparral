@@ -1,0 +1,173 @@
+package direct
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/emiago/diago/media"
+	"github.com/emiago/sipgo/sip"
+	"github.com/icholy/digest"
+)
+
+func TestEchoListener(t *testing.T) {
+	for _, codec := range []media.Codec{media.CodecAudioAlaw} {
+		t.Run(codec.Name, func(t *testing.T) {
+			testListener(t, codec)
+		})
+	}
+}
+
+func testListener(t *testing.T, codec media.Codec) {
+	socket := func() *net.UDPConn {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	probe, phone := socket(), socket()
+	bind := netip.MustParseAddrPort(probe.LocalAddr().String())
+	peer := netip.MustParseAddrPort(phone.LocalAddr().String())
+	rtp := socket()
+	for rtp.LocalAddr().(*net.UDPAddr).Port%2 != 0 || rtp.LocalAddr().(*net.UDPAddr).Port+1 == int(peer.Port()) {
+		rtp = socket()
+	}
+	probe.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	const password = "only-for-testing"
+	go func() { done <- serveEcho(ctx, bind, peer, "101", password, codec) }()
+	target := "sip:" + bind.String()
+	tag := ""
+	branch := 0
+	send := func(method string, seq int, extra, body string) {
+		t.Helper()
+		branch++
+		uri := "sip:8@" + bind.String()
+		if method == "REGISTER" {
+			uri = target
+		}
+		if body != "" {
+			extra += "Content-Type: application/sdp\r\n"
+		}
+		wire := fmt.Sprintf("%s %s SIP/2.0\r\nVia: SIP/2.0/UDP %s;branch=z9hG4bK-%d;rport\r\nFrom: <sip:101@%s>;tag=phone\r\nTo: <%s>%s\r\nCall-ID: local-%t\r\nCSeq: %d %s\r\nContact: <sip:101@%s>\r\n%sContent-Length: %d\r\n\r\n%s",
+			method, uri, peer, branch, bind, uri, tag, method == "REGISTER", seq, method, peer, extra, len(body), body)
+		if method == "REGISTER" {
+			wire = strings.Replace(wire, "To: <"+target+">", "To: <sip:101@"+bind.String()+">", 1)
+		}
+		if _, err := phone.WriteToUDPAddrPort([]byte(wire), bind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var buf [8192]byte
+	read := func(method string, code int) *sip.Response {
+		t.Helper()
+		phone.SetReadDeadline(time.Now().Add(2 * time.Second))
+		for {
+			n, _, err := phone.ReadFromUDP(buf[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := sip.ParseMessage(buf[:n])
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := msg.(*sip.Response)
+			if res.StatusCode < 200 || res.CSeq().MethodName != sip.RequestMethod(method) {
+				continue
+			}
+			if res.StatusCode != code {
+				t.Fatalf("%s returned %d", method, res.StatusCode)
+			}
+			return res
+		}
+	}
+	// Retry the first datagram while the listener binds.
+	for i := 0; ; i++ {
+		select {
+		case err := <-done:
+			t.Fatal(err)
+		default:
+		}
+		send("REGISTER", 1, "", "")
+		phone.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		n, _, err := phone.ReadFromUDP(buf[:])
+		if err != nil && i < 15 {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, err := sip.ParseMessage(buf[:n])
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch, err := digest.ParseChallenge(msg.(*sip.Response).GetHeader("WWW-Authenticate").Value())
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth, err := digest.Digest(ch, digest.Options{Method: "REGISTER", URI: target, Username: "101", Password: password, Count: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		send("REGISTER", 2, "Authorization: "+auth.String()+"\r\n", "")
+		break
+	}
+	read("REGISTER", 200)
+	sdp := func(port int) string {
+		return fmt.Sprintf("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio %d RTP/AVP %d\r\n", port, codec.PayloadType)
+	}
+	send("INVITE", 3, "", sdp(rtp.LocalAddr().(*net.UDPAddr).Port))
+	answer := read("INVITE", 200)
+	localTag, ok := answer.To().Params.Get("tag")
+	if !ok {
+		t.Fatal("no dialog tag")
+	}
+	tag = ";tag=" + localTag
+	_, audio, ok := strings.Cut(string(answer.Body()), "m=audio ")
+	if !ok {
+		t.Fatal("no audio")
+	}
+	port, err := strconv.Atoi(strings.Fields(audio)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := socket()
+	for other.LocalAddr().(*net.UDPAddr).Port%2 != 0 {
+		other = socket()
+	}
+	redirect := sdp(other.LocalAddr().(*net.UDPAddr).Port)
+	send("ACK", 3, "", redirect)
+	send("ACK", 3, "", "")
+	echo := func(seq byte) {
+		t.Helper()
+		packet := append([]byte{128, codec.PayloadType, 0, seq, 0, 0, seq, 0, 1, 2, 3, 4}, bytes.Repeat([]byte{seq}, 160)...)
+		if _, err := rtp.WriteToUDP(packet, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}); err != nil {
+			t.Fatal(err)
+		}
+		rtp.SetReadDeadline(time.Now().Add(time.Second))
+		n, _, err := rtp.ReadFromUDP(buf[:])
+		if err != nil || n != 172 || buf[1]&127 != codec.PayloadType || !bytes.Equal(buf[12:n], packet[12:]) {
+			t.Fatalf("echo failed: %d bytes, %v", n, err)
+		}
+	}
+	echo(1)
+	send("INVITE", 4, "", redirect)
+	send("BYE", 5, "", redirect)
+	other.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if _, _, err := other.ReadFromUDP(buf[:]); err == nil {
+		t.Fatal("redirect received media")
+	}
+	echo(2)
+	send("BYE", 6, "", "")
+	read("BYE", 200)
+}
