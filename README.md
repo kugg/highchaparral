@@ -1,12 +1,10 @@
 # High Chaparral
 
-High Chaparral is a Go-based VoIP gateway (VGW) that sits in front of Asterisk. It handles provider SIP registration and voice calls, translating and validating signaling and media to protect Asterisk and the analog telephone adapter (ATA) behind it.
+VGW is a Go gateway that lets you use a SIP provider without exposing Asterisk or your analog telephone adapter (ATA) directly to provider traffic. It terminates SIP signaling and RTP media, validates calls and exchanges audio with Asterisk over a separate RTP stream.
 
 ```text
-SIP provider <-> VGW (Go) <-> Asterisk <-> ATA <-> analog phone
+SIP provider <-> VGW <-> Asterisk <-> ATA <-> analog phone
 ```
-
-VGW terminates external SIP and RTP rather than forwarding raw provider traffic to Asterisk. It uses Asterisk's REST Interface (ARI) and a separate RTP stream on the internal side.
 
 The project is in early development.
 
@@ -18,8 +16,8 @@ Alternatively, [deploy with Docker Compose](vgw/deploy/docker/README.md) or [bui
 
 ## Getting started
 
-Run `vgw` for a network-free dry run. Follow the [VGW quick start](vgw/README.md#getting-started) to configure Asterisk, register with a SIP provider and make calls.
+Run `vgw` for a network-free dry run. Follow the [VGW quick start](vgw/README.md#getting-started) to register a provider account. Registration runs independently of Asterisk.
 
-VGW also includes a [browser softphone](vgw/softphone/README.md).
+The optional [WebRTC softphone](vgw/softphone/README.md) uses Asterisk for BYOK account test calls. For Cisco ATA 186/188 setup, see [ATA-tools](https://github.com/kugg/ATA-tools/blob/main/docs/getting-started.md).
 
 [MIT license](vgw/LICENSE)
