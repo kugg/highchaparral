@@ -10,6 +10,38 @@ them on the receiving leg, including calls with the same codec on both sides.
 
 ## Provision the line
 
+Start unattended commissioning with calls disabled. Use `--registration-only`
+and set both `DIAL_ALLOW=none` and `PROVIDER_MEDIA_IPV4=none`. Either setting
+without the other, or a mismatch with the launch mode, fails configuration
+validation. The protected line file still specifies its provider media policy.
+For a dedicated office profile add `--office-account`: `--config` then points
+to the four-field provider profile (no ARI credentials needed). The configured
+extension must match. VGW verifies the provider TLS name separately from the
+network registrar. Supply a private runtime directory owned by the service
+user (0700), separate from its private durable state directory.
+
+```sh
+vgw --serve --registration-only --office-account --config "$OFFICE_PROFILE" \
+  --call-config "$CALL_CONFIG" --state-dir "$CALL_STATE" --runtime-dir "$CALL_RUN" --debug
+```
+
+VGW checks for other bindings with a Digest-authenticated, zero-expiry request
+for a fresh Contact. An existing binding stops activation. The client refreshes
+its own Contact on the same connection at half the grant or 20 seconds,
+whichever comes first. If `registration.active` remains after exit, reconcile
+the account before restarting. Never remove a foreign binding.
+
+`line-status.json` in the runtime directory contains the process PID, update
+time, mode, and separate `provider` and `ata` confirmation counts and expiry
+times (Unix seconds). Check the running PID, a fresh update, and **both**
+unexpired leases. Wait for each count to increase to prove renewal. A historical
+startup message cannot establish current connectivity. `--debug` writes rate-
+limited UTC categories, SIP codes and durations to stderr. Check `tls_verified`,
+`provider_challenge`, `provider_query_clear`, `provider_authenticated` and
+`ata_authenticated` in order on their respective legs. `provider_binding_invalid`
+means the answer did not identify one valid owned binding. `unregister_unconfirmed`
+requires reconciliation. Packet traces, addresses and identities are excluded.
+
 Use the existing protected upstream config and trust profile. `UPSTREAM_USERNAME`
 is the provider authentication username; `PROVIDER_EXTENSION` below is the numeric
 address of record. Identify the ATA's fixed source address and port and the actual
@@ -48,7 +80,7 @@ state directory on persistent storage:
 
 ```sh
 vgw --check-config --config "$VGW_CONFIG" --call-config "$CALL_CONFIG" --state-dir "$CALL_STATE"
-vgw --serve --config "$VGW_CONFIG" --call-config "$CALL_CONFIG" --state-dir "$CALL_STATE"
+vgw --serve --config "$VGW_CONFIG" --call-config "$CALL_CONFIG" --state-dir "$CALL_STATE" --runtime-dir "$CALL_RUN"
 ```
 
 `--check-config` checks the protected configuration and TLS policy syntax offline.
