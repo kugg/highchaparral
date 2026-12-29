@@ -3,11 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestDefaultDryRunAndBadArgumentsDoNotEchoCredentials(t *testing.T) {
@@ -115,5 +122,87 @@ func TestSourceAddressProbeNeverNeedsProviderConnection(t *testing.T) {
 	}
 	if _, err := onlySourceAddress(context.Background(), "%%invalid", 5061); err == nil {
 		t.Fatal("malformed provider name accepted")
+	}
+}
+
+// Serve the Go resolver's length-prefixed DNS exchange entirely in memory.
+// Only the packet-free source probe itself touches a loopback socket.
+type registrarDNS struct {
+	answerA, silentAAAA bool
+	sawA, sawAAAA       atomic.Bool
+}
+
+func (d *registrarDNS) serve(ctx context.Context, server net.Conn) {
+	defer server.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = server.SetDeadline(deadline)
+	}
+	var size uint16
+	if binary.Read(server, binary.BigEndian, &size) != nil {
+		return
+	}
+	data := make([]byte, size)
+	var query dnsmessage.Message
+	if _, err := io.ReadFull(server, data); err != nil || query.Unpack(data) != nil || len(query.Questions) != 1 {
+		return
+	}
+	q := query.Questions[0]
+	reply := dnsmessage.Message{
+		Header:    dnsmessage.Header{ID: query.ID, Response: true, RecursionAvailable: true},
+		Questions: query.Questions,
+	}
+	switch q.Type {
+	case dnsmessage.TypeAAAA:
+		d.sawAAAA.Store(true)
+		if d.silentAAAA {
+			<-ctx.Done()
+			return
+		}
+	case dnsmessage.TypeA:
+		d.sawA.Store(true)
+		if d.answerA {
+			reply.Answers = []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class},
+				Body:   &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}},
+			}}
+		}
+	}
+	packed, err := reply.Pack()
+	if err == nil && binary.Write(server, binary.BigEndian, uint16(len(packed))) == nil {
+		_, _ = server.Write(packed)
+	}
+}
+
+func TestRegistrarSourceDNS(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		answerA    bool
+		silentAAAA bool
+	}{
+		{name: "healthy", answerA: true},
+		{name: "noAddress"},
+		{name: "silentAAAA", answerA: true, silentAAAA: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			dns := registrarDNS{answerA: tc.answerA, silentAAAA: tc.silentAAAA}
+			resolver := &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+				client, server := net.Pipe()
+				go dns.serve(ctx, server)
+				return client, nil
+			}}
+			ip, err := registrarSource(ctx, resolver, "registrar.test.", 5061)
+			if !dns.sawA.Load() || ctx.Err() != nil {
+				t.Fatalf("IPv4 startup: A=%t AAAA=%t context=%v", dns.sawA.Load(), dns.sawAAAA.Load(), ctx.Err())
+			}
+			if tc.answerA && (ip != "127.0.0.1" || err != nil) {
+				t.Fatalf("usable IPv4 answer: selected %q, err=%v", ip, err)
+			}
+			if !tc.answerA && (ip != "" || err == nil) {
+				t.Fatal("selected a source without an IPv4 answer")
+			}
+		})
 	}
 }
