@@ -355,12 +355,18 @@ func startBench(t *testing.T, codec uint8, providerExpiry int, restricted bool, 
 }
 
 func TestPersistentCallsBothDirections(t *testing.T) {
-	for _, fromProvider := range []bool{false, true} {
-		name, codec := "outgoing-same-codec", uint8(pcma)
-		if fromProvider {
-			name, codec = "incoming-transcode", pcmu
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		codec        uint8
+		fromProvider bool
+		legacyOffer  bool
+	}{
+		{name: "outgoing-same-codec", codec: pcma},
+		{name: "incoming-transcode", codec: pcmu, fromProvider: true},
+		{name: "outgoing-handset-transcode", codec: pcmu, legacyOffer: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			codec, fromProvider := tc.codec, tc.fromProvider
 			b := newBench(t, codec, 90)
 			b.ata.registerATA(t, b.local)
 			internet, err := listenMedia(loopback, pcma, true)
@@ -379,7 +385,11 @@ func TestPersistentCallsBothDirections(t *testing.T) {
 				source, target, in, out = b.provider, b.ata, internet, handset
 				dst, caller, destination = b.contact, "fixture-caller", testUser
 			}
-			q := source.invite(caller, dst, in.sdp())
+			body := in.sdp()
+			if tc.legacyOffer {
+				body = handsetOffer(in)
+			}
+			q := source.invite(caller, dst, body)
 			source.send(t, q)
 			if !fromProvider {
 				unauthorized := source.response(t, sip.StatusUnauthorized, sip.INVITE)
@@ -411,7 +421,7 @@ func TestPersistentCallsBothDirections(t *testing.T) {
 					t.Fatal("provider authentication did not use its own identity and challenge")
 				}
 			}
-			remote, ok := checkSDP(other.Body(), out.codec, out.secure, []netip.Addr{loopback})
+			remote, ok := checkSingleSDP(other.Body(), out.codec, out.secure, []netip.Addr{loopback})
 			if !ok || !out.admit(remote) || remote.peer == in.local {
 				t.Fatal("opposite offer did not anchor media at VGW")
 			}
@@ -422,7 +432,7 @@ func TestPersistentCallsBothDirections(t *testing.T) {
 				t.Fatal("opposite ACK did not identify its own dialog")
 			}
 			final := source.response(t, 200, sip.INVITE)
-			reply, ok := checkSDP(final.Body(), in.codec, in.secure, []netip.Addr{loopback})
+			reply, ok := checkSingleSDP(final.Body(), in.codec, in.secure, []netip.Addr{loopback})
 			if !ok || !in.admit(reply) || reply.peer == out.local || reply.peer == remote.peer {
 				t.Fatal("answer did not identify an independent gateway RTP leg")
 			}
@@ -439,6 +449,57 @@ func TestPersistentCallsBothDirections(t *testing.T) {
 			waitJournal(t, b.state)
 		})
 	}
+}
+
+// Synthetic legacy SIP audio offer. The handset's preference order does not
+// determine the configured codec, and the extra payloads must not cross legs.
+func handsetOffer(handset *mediaLeg) []byte {
+	prefix, _, _ := strings.Cut(string(handset.sdp()), "RTP/AVP ")
+	return []byte(prefix + "RTP/AVP 8 0 4 100\r\n" +
+		"a=rtpmap:8 PCMA/8000/1\r\na=rtpmap:0 PCMU/8000/1\r\na=rtpmap:4 G723/8000/1\r\n" +
+		"a=rtpmap:100 telephone-event/8000\r\na=fmtp:100 0-16\r\n")
+}
+
+func TestHandsetOfferScope(t *testing.T) {
+	b := newBench(t, pcmu, 90)
+	b.ata.registerATA(t, b.local)
+	phone, err := listenMedia(loopback, pcmu, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer phone.close()
+	local := handsetOffer(phone)
+	// An invalid mapping, even for an unselected codec, must not trigger a
+	// Digest challenge or reach the other leg.
+	bad := strings.Replace(string(local), "PCMA/8000/1", "PCMU/8000/1", 1)
+	b.ata.send(t, b.ata.invite(testUser, fixtureURI(b.local, testDial), []byte(bad)))
+	b.ata.response(t, sip.StatusNotAcceptableHere, sip.INVITE)
+
+	provider, err := listenMedia(loopback, pcma, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.close()
+	// Keep the SDES key and secure transport valid: the extra provider
+	// payload alone must cause rejection.
+	multi := strings.Replace(string(provider.sdp()), "RTP/SAVP 8\r\n", "RTP/SAVP 8 0\r\n", 1)
+	b.provider.send(t, b.provider.invite("fixture-caller", b.contact, []byte(multi)))
+	b.provider.response(t, sip.StatusNotAcceptableHere, sip.INVITE)
+	if data, err := os.ReadFile(b.state + "/direct-calls.journal"); err != nil || len(data) != 0 {
+		t.Fatal("rejected offer reached the durable call slot")
+	}
+
+	// The same body is not a legal answer to VGW's single-codec offer.
+	// Settle the successful handset dialog without answering the provider.
+	call := b.provider.invite("fixture-caller", b.contact, provider.sdp())
+	b.provider.send(t, call)
+	ring := b.ata.request(t, sip.INVITE)
+	b.ata.send(t, testReply(ring, sip.StatusOK, local, fixtureURI(b.ata.addr, testUser)))
+	b.ata.request(t, sip.ACK)
+	b.provider.response(t, sip.StatusNotAcceptableHere, sip.INVITE)
+	bye := b.ata.request(t, sip.BYE)
+	b.ata.send(t, testReply(bye, sip.StatusOK, nil, sip.Uri{}))
+	waitJournal(t, b.state)
 }
 
 func waitJournal(t *testing.T, state string) {

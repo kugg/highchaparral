@@ -19,12 +19,21 @@ import (
 func TestEchoListener(t *testing.T) {
 	for _, codec := range []media.Codec{media.CodecAudioAlaw, media.CodecAudioUlaw} {
 		t.Run(codec.Name, func(t *testing.T) {
-			testListener(t, codec, codec.PayloadType == media.CodecAudioUlaw.PayloadType)
+			testListener(t, codec, codec.PayloadType == media.CodecAudioUlaw.PayloadType, false)
 		})
 	}
 }
 
-func testListener(t *testing.T, codec media.Codec, gatewayHangsUp bool) {
+func TestEchoHandsetOffer(t *testing.T) {
+	for _, codec := range []media.Codec{media.CodecAudioAlaw, media.CodecAudioUlaw} {
+		t.Run(codec.Name, func(t *testing.T) {
+			t.Parallel()
+			testListener(t, codec, false, true)
+		})
+	}
+}
+
+func testListener(t *testing.T, codec media.Codec, gatewayHangsUp, legacy bool) {
 	socket := func() *net.UDPConn {
 		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 		if err != nil {
@@ -129,7 +138,15 @@ func testListener(t *testing.T, codec media.Codec, gatewayHangsUp bool) {
 	sdp := func(port int) string {
 		return fmt.Sprintf("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio %d RTP/AVP %d\r\n", port, codec.PayloadType)
 	}
-	send("INVITE", 3, "", sdp(rtp.LocalAddr().(*net.UDPAddr).Port))
+	body := sdp(rtp.LocalAddr().(*net.UDPAddr).Port)
+	if legacy {
+		// Advertise an unselected codec first. No packet time was specified.
+		prefix, _, _ := strings.Cut(body, "RTP/AVP ")
+		body = prefix + "RTP/AVP 4 8 0 101\r\n" +
+			"a=rtpmap:4 G723/8000/1\r\na=rtpmap:8 PCMA/8000/1\r\na=rtpmap:0 PCMU/8000/1\r\n" +
+			"a=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-15\r\n"
+	}
+	send("INVITE", 3, "", body)
 	answer := read("INVITE", 200)
 	localTag, ok := answer.To().Params.Get("tag")
 	if !ok {
@@ -140,7 +157,12 @@ func testListener(t *testing.T, codec media.Codec, gatewayHangsUp bool) {
 	if !ok {
 		t.Fatal("no audio")
 	}
-	port, err := strconv.Atoi(strings.Fields(audio)[0])
+	fields := strings.Fields(strings.Split(audio, "\r\n")[0])
+	if len(fields) != 3 || fields[1] != "RTP/AVP" || fields[2] != strconv.Itoa(int(codec.PayloadType)) ||
+		strings.Contains(audio, "telephone-event") || strings.Contains(audio, "G723") {
+		t.Fatal("echo did not answer with only the configured G.711 codec")
+	}
+	port, err := strconv.Atoi(fields[0])
 	if err != nil {
 		t.Fatal(err)
 	}

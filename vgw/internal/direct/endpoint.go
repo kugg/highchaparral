@@ -2,21 +2,17 @@
 package direct
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net"
 	"net/netip"
 	"regexp"
-	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"example.com/ata/voip-gateway/internal/safesip"
 	"github.com/emiago/diago"
 	"github.com/emiago/diago/media"
-	"github.com/emiago/diago/media/sdp"
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
 )
@@ -45,47 +41,11 @@ func offer(raw []byte, peer netip.AddrPort, codec media.Codec) (netip.AddrPort, 
 }
 
 func parseOffer(raw []byte, peer netip.AddrPort, codec media.Codec) (netip.AddrPort, bool) {
-	if len(raw) > 2<<10 || !bytes.HasSuffix(raw, []byte("\r\n")) {
+	dst, ok := HandsetOffer(raw, peer.Addr(), codec.PayloadType)
+	if !ok || dst.Port() == peer.Port() || dst.Port()+1 == peer.Port() {
 		return netip.AddrPort{}, false
 	}
-	payload := strconv.Itoa(int(codec.PayloadType))
-	mapping := "a=rtpmap:" + payload + " " + strings.ToUpper(codec.Name) + "/8000"
-	lines := bytes.Split(raw[:len(raw)-2], []byte("\r\n"))
-	if len(lines) < 6 || string(lines[0]) != "v=0" || !safesip.ValidOrigin(string(lines[1]), string(lines[2])) || string(lines[4]) != "t=0 0" {
-		return netip.AddrPort{}, false
-	}
-	seen := make(map[string]bool)
-	for i, line := range lines {
-		if len(line) < 2 || (i < 6 && line[0] != "vosctm"[i]) || (i >= 6 && line[0] != 'a') {
-			return netip.AddrPort{}, false
-		}
-		key := strings.ToLower(string(line))
-		if seen[key] {
-			return netip.AddrPort{}, false
-		}
-		seen[key] = true
-		if len(line) < 2 || line[1] != '=' || bytes.ContainsAny(line, "\r\n\x00") {
-			return netip.AddrPort{}, false
-		}
-		if line[0] == 'a' && !bytes.Equal(line, []byte("a=sendrecv")) &&
-			!bytes.EqualFold(line, []byte(mapping)) && !bytes.Equal(line, []byte("a=ptime:20")) {
-			return netip.AddrPort{}, false
-		}
-	}
-	sd := sdp.SessionDescription{}
-	if sdp.Unmarshal(raw, &sd) != nil || len(sd.Values("c")) != 1 ||
-		sd.Value("c") != "IN IP4 "+peer.Addr().String() || len(sd.Values("m")) != 1 {
-		return netip.AddrPort{}, false
-	}
-	f := strings.Fields(sd.Value("m"))
-	if len(f) != 4 || f[0] != "audio" || f[2] != "RTP/AVP" || f[3] != payload {
-		return netip.AddrPort{}, false
-	}
-	port, err := strconv.ParseUint(f[1], 10, 16)
-	if err != nil || port < 1<<10 || port%2 != 0 || uint16(port) == peer.Port() || uint16(port)+1 == peer.Port() {
-		return netip.AddrPort{}, false
-	}
-	return netip.AddrPortFrom(peer.Addr(), uint16(port)), true
+	return dst, true
 }
 
 // ServeEcho provides a local call to extension 8 on an isolated voice LAN.

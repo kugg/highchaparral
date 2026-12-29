@@ -341,7 +341,9 @@ func (s *lineService) accept(w *wire, req *sip.Request, tx sip.ServerTransaction
 		codec, allowed = pcma, line.Media
 	}
 	remote, ok := checkSDP(req.Body(), codec, fromProvider, allowed)
-	if !hasSDP(req) || !ok {
+	// Neither the RTP nor the adjacent RTCP port may be the handset's SIP port.
+	usesSignaling := !fromProvider && (remote.peer.Port() == line.ATA.Port() || remote.peer.Port()+1 == line.ATA.Port())
+	if !hasSDP(req) || !ok || usesSignaling {
 		refuse(sip.StatusNotAcceptableHere, "Not Acceptable Here")
 		return
 	}
@@ -498,7 +500,7 @@ func (s *lineService) call(ctx context.Context, call *ownedCall, req *sip.Reques
 		_ = call.in.wire.reply(tx, req, code, reason, nil)
 		return
 	}
-	approved, ok := checkSDP(answer.Body(), outCodec, !fromProvider, allowed)
+	approved, ok := checkSingleSDP(answer.Body(), outCodec, !fromProvider, allowed)
 	if !fixedDialogProfile(answer) || !hasSDP(answer) || !ok || !out.admit(approved) {
 		_ = call.in.wire.reply(tx, req, sip.StatusNotAcceptableHere, "Not Acceptable Here", nil)
 		return // end the successfully answered SIP dialog without starting media
