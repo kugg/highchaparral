@@ -258,7 +258,7 @@
     {
       "id": "VGW-LINE-MEDIA-001",
       "statement": "Pin both legs to their authorized endpoints. Require authenticated provider SRTP and bridge only decoded call-owned audio, never remote SIP, SDP, RTP or RTCP structures.",
-      "preserves": ["Two-way G.711 voice on permitted calls and local echo with either configured codec."],
+      "preserves": ["Two-way G.711 voice on permitted calls and local echo with either configured codec.", "A handset may offer bounded alternatives; only the configured G.711 format is selected. Provider SDP and answers remain single-format."],
       "bug_classes": ["unvalidated-media-address", "untrusted-event-admission", "stuck-call-state"],
       "fences": ["VGW-FENCE-LINE-MEDIA", "VGW-FENCE-SIP-ADMISSION"]
     }
@@ -274,6 +274,9 @@
     {
       "id": "VGW-FENCE-LINE-MEDIA", "kind": "hard", "mechanism": "test", "check": "vgw-line-media",
       "controls": [
+        {"path":"internal/direct/offer_test.go", "selector":"func TestHandsetOffer(", "introduced":{"repository":"kugg/highchaparral","ref":"2d766147264fcb38abbaea489126cd2f57fb9677","path":"vgw/internal/direct/offer_test.go"}},
+        {"path":"internal/direct/listener_test.go", "selector":"func TestEchoHandsetOffer(", "introduced":{"repository":"kugg/highchaparral","ref":"2d766147264fcb38abbaea489126cd2f57fb9677","path":"vgw/internal/direct/listener_test.go"}},
+        {"path":"internal/phone/service_test.go", "selector":"func TestHandsetOfferScope(", "introduced":{"repository":"kugg/highchaparral","ref":"2d766147264fcb38abbaea489126cd2f57fb9677","path":"vgw/internal/phone/service_test.go"}},
         {"path":"internal/phone/service_test.go", "selector":"func TestPersistentCallsBothDirections(", "introduced":{"repository":"kugg/highchaparral","ref":"6e8614c7eac26e1972c8b6a58f9095f683b63234","path":"vgw/internal/phone/service_test.go"}},
         {"path":"internal/phone/service_test.go", "selector":"func TestPersistentCallsRefusePlainProviderMediaAndUnlistedNumbers(", "introduced":{"repository":"kugg/highchaparral","ref":"6e8614c7eac26e1972c8b6a58f9095f683b63234","path":"vgw/internal/phone/service_test.go"}},
         {"path":"internal/direct/peerudp_test.go", "selector":"func TestEchoMediaUsesSeparateFixedRTPAndRTCPSockets(", "introduced":{"repository":"kugg/highchaparral","ref":"6e8614c7eac26e1972c8b6a58f9095f683b63234","path":"vgw/internal/direct/peerudp_test.go"}}
