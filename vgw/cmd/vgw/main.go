@@ -23,21 +23,24 @@ import (
 )
 
 func onlySourceAddress(ctx context.Context, host string, port uint16) (string, error) {
+	return registrarSource(ctx, net.DefaultResolver, host, port)
+}
+
+func registrarSource(ctx context.Context, resolver *net.Resolver, host string, port uint16) (string, error) {
 	lookup, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	addresses, err := net.DefaultResolver.LookupIPAddr(lookup, host)
+	// This uplink is IPv4-only. An unanswered AAAA query must not consume
+	// the startup deadline when the registrar already has a usable A record.
+	addresses, err := resolver.LookupIP(lookup, "ip4", host)
 	if err != nil || len(addresses) == 0 || len(addresses) > 16 {
 		return "", errors.New("reviewed registrar DNS unavailable")
 	}
-	for _, candidate := range addresses {
-		address := candidate.IP
-		// This attended stage uses the existing IPv4 office uplink only.
-		// Source selection must not choose or change the fleet IPv6 route.
+	for _, address := range addresses {
 		if address == nil || address.To4() == nil || address.IsUnspecified() || address.IsMulticast() || address.IsLinkLocalUnicast() {
 			continue
 		}
 		remote := &net.UDPAddr{IP: address, Port: int(port)}
-		conn, dialErr := net.DialUDP("udp", nil, remote) // source selection only; sends NO packet
+		conn, dialErr := net.DialUDP("udp4", nil, remote) // source selection only; sends NO packet
 		if dialErr != nil {
 			continue
 		}
