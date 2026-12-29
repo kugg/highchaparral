@@ -39,6 +39,7 @@ type registration struct {
 	mayOwn            bool
 	marker            string
 	created           os.FileInfo
+	notBefore         time.Time
 }
 
 func newRegistration(w *wire, p linePolicy) *registration {
@@ -61,9 +62,19 @@ func (w *wire) connected() bool {
 	return c == *w.conn.Load()
 }
 
-func (s *lineService) leasesActive(now time.Time) bool {
-	deadline := s.ready.Load()
-	return !s.policy.config.RegistrationOnly && deadline != nil && now.Before(*deadline) && s.registration.Active(now) && s.wan.connected()
+// Publish the deadline and its connection together. A delayed request from
+// an old transport must never borrow a later registration's authority.
+type providerLease struct {
+	w     *wire
+	until time.Time
+}
+
+func (s *lineService) registeredProvider(now time.Time) *wire {
+	lease := s.ready.Load()
+	if s.policy.config.RegistrationOnly || lease == nil || !now.Before(lease.until) || !s.registration.Active(now) || !lease.w.connected() {
+		return nil
+	}
+	return lease.w
 }
 
 func (r *registration) request(seconds int) (*sip.Request, error) {
@@ -118,6 +129,9 @@ func (r *registration) update(ctx context.Context, seconds int) (*sip.Response, 
 	ctx, cancel := context.WithTimeout(ctx, transactionTime)
 	defer cancel()
 	for attempt := 0; attempt < 2; attempt++ {
+		if r.mayOwn && !r.ownsMarker() {
+			return nil, errBinding
+		}
 		if !r.w.connected() {
 			return nil, errFlow
 		}
@@ -139,7 +153,7 @@ func (r *registration) update(ctx context.Context, seconds int) (*sip.Response, 
 			return nil, err
 		}
 		r.h.trace(regResponse, res.StatusCode, 0)
-		if len(res.Body()) != 0 || !r.w.connected() {
+		if len(res.Body()) != 0 {
 			return nil, errBinding
 		}
 		if res.StatusCode == sip.StatusUnauthorized || res.StatusCode == sip.StatusProxyAuthRequired {
@@ -171,23 +185,29 @@ func uniqueParam(params sip.HeaderParams, name string) (string, bool) {
 	return value, found
 }
 
-func (r *registration) grant(res *sip.Response) (int, bool) {
+func (r *registration) ownsContact(res *sip.Response) bool {
 	if res == nil || res.StatusCode != sip.StatusOK || len(res.GetHeaders("Contact")) != 1 {
-		return 0, false
+		return false
 	}
 	c := res.Contact()
 	if c == nil || c.Address.Wildcard || c.Address.User != r.extension || c.Address.Headers.Length() != 0 || c.Address.UriParams.Has("maddr") {
-		return 0, false
+		return false
 	}
 	// An SBC can rewrite a private address. Correlate by the random per-flow
 	// line token, not by accepting the rewritten Contact as a next hop.
 	line, ok := uniqueParam(c.Address.UriParams, "line")
 	if !ok || line == "" || line != r.contact.UriParams.GetOr("line", "") {
+		return false
+	}
+	tr, ok := uniqueParam(c.Address.UriParams, "transport")
+	return ok && strings.EqualFold(tr, "tls")
+}
+
+func (r *registration) grant(res *sip.Response) (int, bool) {
+	if !r.ownsContact(res) {
 		return 0, false
 	}
-	if tr, ok := uniqueParam(c.Address.UriParams, "transport"); !ok || !strings.EqualFold(tr, "tls") {
-		return 0, false
-	}
+	c := res.Contact()
 	v, ok := uniqueParam(c.Params, "expires")
 	if !ok && c.Params.Has("expires") {
 		return 0, false
@@ -233,14 +253,24 @@ func (r *registration) syncDir() bool {
 	return d.Sync() == nil
 }
 
+func (r *registration) ownsMarker() bool {
+	if r.marker == "" {
+		return true
+	}
+	st, err := os.Lstat(r.marker)
+	return err == nil && r.created != nil && os.SameFile(st, r.created) && st.Size() == 0 && st.Mode() == r.created.Mode()
+}
+
 func (r *registration) release() bool {
+	if !r.ownsMarker() || time.Now().Before(r.notBefore) {
+		return false
+	}
 	res, err := r.update(context.Background(), 0)
 	if err != nil || len(res.GetHeaders("Contact")) != 0 {
 		return false
 	}
 	if r.marker != "" {
-		st, err := os.Lstat(r.marker)
-		if err != nil || !os.SameFile(st, r.created) || os.Remove(r.marker) != nil || !r.syncDir() {
+		if !r.ownsMarker() || os.Remove(r.marker) != nil || !r.syncDir() {
 			return false
 		}
 	}
@@ -277,19 +307,47 @@ func retryDelay(res *sip.Response, err error, attempt int) time.Duration {
 	return delay
 }
 
-func (s *lineService) maintain(ctx context.Context, r *registration, observe func(bool) error) error {
+// Only transport loss, timeouts and explicitly retryable REGISTER responses
+// can select a fresh flow. Carry Retry-After across the connection boundary.
+func (r *registration) reconnectError(res *sip.Response, err error) error {
+	if err == errFlow {
+		return errFlow
+	}
+	if delay := retryDelay(res, err, 0); delay > 0 {
+		r.notBefore = time.Now().Add(delay)
+		return errFlow
+	}
+	return errBinding
+}
+
+func (s *lineService) maintain(ctx context.Context, r, previous *registration, observe func(bool) error) error {
 	// Query with expiry zero for a fresh, never-used Contact. A wildcard
 	// removal could unregister someone else. Never replace a foreign binding.
 	query, err := r.update(ctx, 0)
 	if err != nil {
-		return errBinding
+		return r.reconnectError(query, err)
 	}
 	if len(query.GetHeaders("Contact")) != 0 {
+		if previous != nil && previous.ownsContact(query) {
+			// The registrar may keep a disconnected flow until expiry. Wait
+			// for an authenticated empty result, never delete via another flow.
+			r.h.trace(priorPending, 0, 0)
+			return errFlow
+		}
 		r.h.trace(queryOccupied, 0, 0)
 		return errBinding
 	}
+	if !r.w.connected() {
+		return errFlow
+	}
 	r.h.trace(queryClear, sip.StatusOK, 0)
-	if err := r.reserve(); err != nil {
+	if previous != nil {
+		// Keep the original reservation continuously, even during backoff.
+		if !previous.ownsMarker() {
+			return errBinding
+		}
+		r.created, r.mayOwn = previous.created, true
+	} else if err := r.reserve(); err != nil {
 		return err
 	}
 	var expires time.Time
@@ -298,46 +356,49 @@ func (s *lineService) maintain(ctx context.Context, r *registration, observe fun
 		sent := time.Now()
 		refresh := !expires.IsZero()
 		if refresh && !sent.Before(expires) {
-			return errBinding
+			return errFlow
 		}
-		res, err := r.update(ctx, bindingSeconds)
+		deadline := sent.Add(transactionTime)
+		if refresh {
+			deadline = expires
+		}
+		attempt, cancel := context.WithDeadline(ctx, deadline)
+		res, err := r.update(attempt, bindingSeconds)
+		cancel()
 		var delay time.Duration
 		if err != nil {
 			delay = retryDelay(res, err, failures)
 			if !refresh || delay == 0 || !time.Now().Add(delay+transactionTime).Before(expires) {
-				return errBinding
+				return r.reconnectError(res, err)
 			}
 			failures++
+			r.notBefore = time.Now().Add(delay)
 			r.h.trace(regRetry, 0, int(delay/time.Second))
 		} else {
 			seconds, ok := r.grant(res)
 			until := sent.Add(time.Duration(seconds) * time.Second)
-			if !ok || !time.Now().Before(until) || (refresh && !time.Now().Before(expires)) {
+			if !ok {
 				r.h.trace(regInvalid, res.StatusCode, 0)
 				return errBinding
 			}
+			if !r.w.connected() || !time.Now().Before(until) || (refresh && !time.Now().Before(expires)) {
+				return errFlow
+			}
 			failures, expires = 0, until
-			s.ready.Store(&until)
+			r.notBefore = time.Time{}
+			s.ready.Store(&providerLease{w: r.w, until: until})
 			r.h.confirm(true, until)
 			r.h.trace(regReady, sip.StatusOK, seconds)
+			if !refresh && previous != nil {
+				r.h.trace(recovered, sip.StatusOK, seconds)
+			}
 			if observe != nil && observe(refresh) != nil {
 				return errBinding
 			}
 			delay = time.Until(sent.Add(min(20*time.Second, time.Duration(seconds)*time.Second/2)))
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-s.lan.done:
-			return errFlow
-		case <-r.h.failure:
-			r.h.trace(stateFailed, 0, 0)
-			return errBinding
-		case <-time.After(delay):
-		}
-		if !r.w.connected() {
-			r.h.trace(flowLost, 0, 0)
-			return errBinding
+		if err := s.waitProvider(delay, r.w); err != nil {
+			return err
 		}
 	}
 }
