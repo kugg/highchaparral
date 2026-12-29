@@ -313,6 +313,9 @@ func TestSyntheticTLSRejectedInviteRecordsStatusBeforeUnregister(t *testing.T) {
 }
 
 func TestRejectedProviderAnswerSettlesSIPWithoutAdmittingMedia(t *testing.T) {
+	// Let both independent RTCP sinks observe the full reporting interval
+	// alongside TestBrowserAdmissionPrecedesRemoteMedia.
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		byeCode int

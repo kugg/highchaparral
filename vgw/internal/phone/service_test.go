@@ -355,6 +355,7 @@ func startBench(t *testing.T, codec uint8, providerExpiry int, restricted bool, 
 }
 
 func TestPersistentCallsBothDirections(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		codec        uint8
@@ -366,6 +367,7 @@ func TestPersistentCallsBothDirections(t *testing.T) {
 		{name: "outgoing-handset-transcode", codec: pcmu, legacyOffer: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			codec, fromProvider := tc.codec, tc.fromProvider
 			b := newBench(t, codec, 90)
 			b.ata.registerATA(t, b.local)
@@ -461,6 +463,7 @@ func handsetOffer(handset *mediaLeg) []byte {
 }
 
 func TestHandsetOfferScope(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, pcmu, 90)
 	b.ata.registerATA(t, b.local)
 	phone, err := listenMedia(loopback, pcmu, false)
@@ -577,6 +580,7 @@ func transfer(t *testing.T, src, dst *mediaLeg) {
 }
 
 func TestProviderRegistrationRefreshStaysOnFlow(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, pcma, 2)
 	reg := b.provider.request(t, sip.REGISTER)
 	if reg.Contact() == nil || reg.Contact().Address.String() != b.contact.String() || reg.CSeq().SeqNo <= 3 {
@@ -586,6 +590,7 @@ func TestProviderRegistrationRefreshStaysOnFlow(t *testing.T) {
 }
 
 func TestPersistentCallsRefusePlainProviderMediaAndUnlistedNumbers(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, pcma, 90)
 	b.ata.registerATA(t, b.local)
 	plain, err := listenMedia(loopback, pcma, false)
@@ -620,6 +625,7 @@ func TestPersistentCallsRefusePlainProviderMediaAndUnlistedNumbers(t *testing.T)
 }
 
 func TestUnconfirmedProviderHangupBlocksNextCall(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, pcma, 90)
 	b.ata.registerATA(t, b.local)
 	internet, err := listenMedia(loopback, pcma, true)
@@ -667,6 +673,7 @@ func TestUnconfirmedProviderHangupBlocksNextCall(t *testing.T) {
 }
 
 func TestCancelWhileRingingSettlesBothLegs(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, pcma, 90)
 	b.ata.registerATA(t, b.local)
 	internet, err := listenMedia(loopback, pcma, true)

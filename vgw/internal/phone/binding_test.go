@@ -64,6 +64,7 @@ func TestRequireOwnedProviderGrant(t *testing.T) {
 }
 
 func TestAuthenticatedRegistrationOnly(t *testing.T) {
+	t.Parallel()
 	var log bytes.Buffer
 	b := startBench(t, pcma, 2, true, &log)
 	b.ata.registerATA(t, b.local)
@@ -121,6 +122,7 @@ func TestAuthenticatedRegistrationOnly(t *testing.T) {
 }
 
 func TestUnconfirmedRegistrationRemovalPreservesMarker(t *testing.T) {
+	t.Parallel()
 	b := startBench(t, pcma, 2, true, nil)
 	refresh := b.provider.request(t, sip.REGISTER)
 	b.provider.send(t, grantReply(refresh, 60))

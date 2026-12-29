@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/pion/rtp"
 )
@@ -59,17 +61,23 @@ func TestBridgeLifetimeSeparatesNeverJoinedFromDeparted(t *testing.T) {
 		{"departed", "both", "media-only", "ARI target departed bridge"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			seen := 0
-			result := checkBridgeDuringWindow(context.Background(), func(context.Context) (string, error) {
-				seen++
-				if seen == 10 {
-					return test.final, nil
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				seen := 0
+				result := checkBridgeDuringWindow(t.Context(), func(context.Context) (string, error) {
+					seen++
+					if seen == 10 {
+						return test.final, nil
+					}
+					return test.first, nil
+				})
+				if seen != 10 || time.Since(start) != 900*time.Millisecond {
+					t.Fatal("bridge observation did not cover all ten samples")
 				}
-				return test.first, nil
+				if test.want == "" && result != nil || test.want != "" && (result == nil || result.Error() != test.want) {
+					t.Fatal("incorrect sanitized ARI bridge lifecycle classification")
+				}
 			})
-			if test.want == "" && result != nil || test.want != "" && (result == nil || result.Error() != test.want) {
-				t.Fatal("incorrect sanitized ARI bridge lifecycle classification")
-			}
 		})
 	}
 }

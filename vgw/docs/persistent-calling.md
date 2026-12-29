@@ -134,6 +134,15 @@ registration; they are not proof that the provider or ATA can carry a call.
   `internal/phone`; record physical ATA model, firmware, codec and provider
   profile separately. Real-provider SDES-SRTP compatibility remains unverified.
 
+For a quick handset change, run the offer, echo, two-way audio and teardown
+cases from `vgw/`. They use independent loopback sockets and synthetic accounts.
+
 ```sh
-go test -race -count=1 -timeout=120s ./internal/phone ./internal/serviceconfig ./cmd/vgw
+go test -race -count=1 -run '^Test(HandsetOffer(Scope)?|EchoHandsetOffer|PersistentCallsBothDirections)$' ./internal/direct ./internal/phone
+```
+
+Run the complete package tests before a deployment:
+
+```sh
+go test -race -count=1 -timeout=120s ./internal/direct ./internal/phone ./internal/serviceconfig ./cmd/vgw
 ```

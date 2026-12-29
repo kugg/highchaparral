@@ -557,6 +557,7 @@ func TestReadOnlyTargetStatusNeverReflectsUntrustedApp(t *testing.T) {
 }
 
 func TestOptimisticARI204WithoutSecondBridgeMemberFailsClosed(t *testing.T) {
+	t.Parallel()
 	m := startARI(t, 20000)
 	m.onlyMedia = true
 	c := m.client(t)
@@ -1151,6 +1152,7 @@ func TestEventToARIControlLoopback(t *testing.T) {
 }
 
 func TestLocalARILabCommandAgainstMock(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	bin := filepath.Join(t.TempDir(), "local-ari-lab")

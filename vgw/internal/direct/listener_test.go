@@ -17,14 +17,17 @@ import (
 )
 
 func TestEchoListener(t *testing.T) {
+	t.Parallel()
 	for _, codec := range []media.Codec{media.CodecAudioAlaw, media.CodecAudioUlaw} {
 		t.Run(codec.Name, func(t *testing.T) {
+			t.Parallel()
 			testListener(t, codec, codec.PayloadType == media.CodecAudioUlaw.PayloadType, false)
 		})
 	}
 }
 
 func TestEchoHandsetOffer(t *testing.T) {
+	t.Parallel()
 	for _, codec := range []media.Codec{media.CodecAudioAlaw, media.CodecAudioUlaw} {
 		t.Run(codec.Name, func(t *testing.T) {
 			t.Parallel()
