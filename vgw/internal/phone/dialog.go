@@ -108,7 +108,7 @@ func (w *wire) waitFinal(ctx context.Context, tx *sip.ClientTx, req *sip.Request
 		select {
 		case res := <-tx.Responses():
 			if !matchingResponse(res, req, w) || !fixedDialogProfile(res) {
-				return nil, errFlow
+				return nil, errBinding // invalid signaling is not a transport outage
 			}
 			if !res.IsProvisional() {
 				return res, nil
@@ -119,7 +119,7 @@ func (w *wire) waitFinal(ctx context.Context, tx *sip.ClientTx, req *sip.Request
 			return nil, errFlow
 		}
 	}
-	return nil, errFlow
+	return nil, errBinding
 }
 
 // dialog carries only the state of one leg. No request or response from the

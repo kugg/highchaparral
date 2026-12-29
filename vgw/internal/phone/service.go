@@ -102,43 +102,33 @@ func Run(ctx context.Context, cfg serviceconfig.Config, roots *x509.CertPool, lo
 			return errFlow
 		}
 	}
-	for attempts := 0; ctx.Err() == nil; attempts++ {
-		if attempts == 5 {
-			return errFlow
-		}
+	resolve := func(ctx context.Context) (netip.AddrPort, error) {
 		lookup, cancel := context.WithTimeout(ctx, transactionTime)
 		peers, err := net.DefaultResolver.LookupNetIP(lookup, "ip4", cfg.UpstreamHost)
 		cancel()
 		if err != nil || len(peers) == 0 {
 			h.trace(dnsFailed, 0, 0)
+			return netip.AddrPort{}, errFlow
 		}
-		if err == nil && len(peers) <= 16 {
+		if len(peers) <= 16 {
 			for _, addr := range peers {
-				if !addr.Is4() || !addr.IsGlobalUnicast() || addr == ip || !outsideVoice(addr) {
-					continue
+				if addr.Is4() && addr.IsGlobalUnicast() && addr != ip && outsideVoice(addr) {
+					return netip.AddrPortFrom(addr, cfg.UpstreamPort), nil
 				}
-				err = runLine(ctx, policy, trust, netip.AddrPortFrom(addr, cfg.UpstreamPort), ledger, observe)
-				if err != errFlow {
-					return err // never reconnect after uncertain call settlement
-				}
-				break
 			}
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(2 * time.Second):
-		}
+		return netip.AddrPort{}, errBinding
 	}
-	return nil
+	return runLine(ctx, policy, trust, resolve, ledger, observe)
 }
 
 type lineService struct {
 	ctx               context.Context
 	policy            linePolicy
 	journal           Journal
-	lan, wan          *wire
+	lan               *wire
 	registration      *direct.LineRegistration
-	ready             atomic.Pointer[time.Time]
+	ready             atomic.Pointer[providerLease]
 	mu                sync.Mutex
 	stopping, blocked bool
 	active            *ownedCall
@@ -148,6 +138,7 @@ type lineService struct {
 
 type ownedCall struct {
 	in, out *dialog
+	wan     *wire
 	stop    context.CancelFunc
 	done    chan struct{}
 }
@@ -197,24 +188,12 @@ func dialChallenge(nonce string) *digest.Challenge {
 	return &digest.Challenge{Realm: dialRealm, Algorithm: "MD5", QOP: []string{"auth"}, Nonce: nonce}
 }
 
-func runLine(ctx context.Context, p linePolicy, trust *tls.Config, provider netip.AddrPort, journal Journal, observe func(bool) error) error {
+func runLine(ctx context.Context, p linePolicy, trust *tls.Config, resolve providerResolver, journal Journal, observe func(bool) error) error {
 	if p.health == nil {
 		p.health, _ = newHealth("", p.config.RegistrationOnly, nil)
 	}
-	lifetime, cancel := context.WithCancel(ctx)
-	defer cancel()
-	s := &lineService{ctx: lifetime, policy: p, journal: journal, recent: make(map[inviteKey]time.Time),
+	s := &lineService{ctx: ctx, policy: p, journal: journal, recent: make(map[inviteKey]time.Time),
 		registration: direct.NewLineRegistration(p.config.User, p.config.Password)}
-	dial, stop := context.WithTimeout(ctx, transactionTime)
-	wan, err := openWire(dial, p.bind, provider, trust, s.handle)
-	stop()
-	if err != nil {
-		p.health.trace(tlsFailed, 0, 0)
-		return err
-	}
-	p.health.trace(tlsReady, 0, 0)
-	defer wan.close()
-	s.wan = wan
 	lan, err := openWire(ctx, p.config.Bind, p.config.ATA, nil, s.handle)
 	if err != nil {
 		p.health.trace(lanFailed, 0, 0)
@@ -222,38 +201,11 @@ func runLine(ctx context.Context, p linePolicy, trust *tls.Config, provider neti
 	}
 	defer lan.close()
 	s.lan = lan
-	up := newRegistration(wan, p)
-	result := s.maintain(ctx, up, observe)
-	s.ready.Store(nil)
+	result := s.serveProvider(trust, resolve, observe)
 	s.mu.Lock()
 	s.stopping = true
-	active := s.active
 	s.mu.Unlock()
-	p.health.confirm(true, time.Time{})
 	p.health.confirm(false, time.Time{})
-	cancel()
-	if active != nil {
-		// Per-transaction deadlines bound setup and both BYEs. Keep the
-		// original transports alive until the call has used its cleanup window.
-		select {
-		case <-active.done:
-		case <-time.After(6 * transactionTime):
-			return errSettlement
-		}
-	}
-	if up.mayOwn && !up.release() {
-		p.health.trace(uncertain, 0, 0)
-		return errSettlement
-	}
-	s.mu.Lock()
-	blocked := s.blocked
-	s.mu.Unlock()
-	if blocked {
-		return errSettlement
-	}
-	if ctx.Err() != nil {
-		return nil
-	}
 	return result
 }
 
@@ -347,7 +299,8 @@ func (s *lineService) accept(w *wire, req *sip.Request, tx sip.ServerTransaction
 	}
 	now := time.Now()
 	s.mu.Lock()
-	if s.stopping || s.blocked || !s.leasesActive(now) {
+	wan := s.registeredProvider(now)
+	if s.stopping || s.blocked || wan == nil || (fromProvider && w != wan) {
 		s.mu.Unlock()
 		refuse(sip.StatusTemporarilyUnavailable, "Temporarily Unavailable")
 		return
@@ -375,7 +328,7 @@ func (s *lineService) accept(w *wire, req *sip.Request, tx sip.ServerTransaction
 	if fromProvider {
 		localUser = line.Extension
 	}
-	call := &ownedCall{in: incomingDialog(w, req, localUser), stop: cancel, done: make(chan struct{})}
+	call := &ownedCall{in: incomingDialog(w, req, localUser), wan: wan, stop: cancel, done: make(chan struct{})}
 	s.active = call
 	if fromProvider {
 		s.policy.health.trace(callInbound, 0, 0)
@@ -433,7 +386,7 @@ func (s *lineService) call(ctx context.Context, call *ownedCall, req *sip.Reques
 		outWire, outUser = s.lan, line.Extension
 		outTarget = outWire.uri(outWire.peer, line.User)
 	} else {
-		outWire, outUser = s.wan, line.Extension
+		outWire, outUser = call.wan, line.Extension
 		outTarget = outWire.peerURI(req.Recipient.User, s.policy.domain())
 		outCodec, allowed = pcma, line.Media
 		auth = credentials{s.policy.provider.UpstreamUsername, s.policy.provider.UpstreamPassword}
@@ -471,7 +424,7 @@ func (s *lineService) call(ctx context.Context, call *ownedCall, req *sip.Reques
 		}
 	}()
 	// No provider dial side effects before the fsynced call reservation.
-	if ctx.Err() != nil || !s.leasesActive(time.Now()) {
+	if ctx.Err() != nil || s.registeredProvider(time.Now()) != call.wan {
 		settled = true
 		_ = call.in.wire.reply(tx, req, sip.StatusTemporarilyUnavailable, "Temporarily Unavailable", nil)
 		return

@@ -180,6 +180,9 @@ func (p phonePeer) registerATA(t *testing.T, gw netip.AddrPort) {
 
 type bench struct {
 	provider, ata phonePeer
+	listener      *net.TCPListener
+	serverTrust   *tls.Config
+	conn          *tls.Conn
 	contact       sip.Uri
 	local         netip.AddrPort
 	state         string
@@ -257,11 +260,10 @@ func startBench(t *testing.T, codec uint8, providerExpiry int, restricted bool, 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tcp.Close() })
-	_ = tcp.SetDeadline(time.Now().Add(4 * time.Second))
 	providerAddr := tcp.Addr().(*net.TCPAddr).AddrPort()
 	ata := listenUDP(t)
 	t.Cleanup(func() { _ = ata.Close() })
-	b := bench{}
+	b := bench{listener: tcp, serverTrust: serverTrust}
 	b.ata = phonePeer{addr: ata.LocalAddr().(*net.UDPAddr).AddrPort(), kind: "UDP"}
 	reserved := listenUDP(t)
 	b.local = reserved.LocalAddr().(*net.UDPAddr).AddrPort()
@@ -302,14 +304,10 @@ func startBench(t *testing.T, codec uint8, providerExpiry int, restricted bool, 
 			provider: serviceconfig.Config{UpstreamHost: "registrar.test", UpstreamTLSName: "provider.test", UpstreamUsername: "fixture-account", UpstreamPassword: "provider-only-fixture"},
 			config: serviceconfig.CallLine{Bind: local, ATA: peer, User: testUser, Password: testPassword, RegistrationOnly: restricted,
 				Extension: testExtension, Media: []netip.Addr{loopback}, Dial: []string{testDial}},
-		}, clientTrust, providerAddr, ledger, nil)
+		}, clientTrust, func(context.Context) (netip.AddrPort, error) { return providerAddr, nil }, ledger, nil)
 	}()
-	var tlsConn *tls.Conn
 	t.Cleanup(func() {
 		cancel()
-		if tlsConn != nil {
-			_ = tlsConn.Close()
-		}
 		select {
 		case <-done:
 			_ = ledger.Close()
@@ -317,13 +315,23 @@ func startBench(t *testing.T, codec uint8, providerExpiry int, restricted bool, 
 			t.Error("call service failed to shut down")
 		}
 	})
-	conn, err := tcp.AcceptTCP()
+	b.acceptTLS(t)
+	b.bind(t, b.query(t), providerExpiry)
+	return b
+}
+
+func (b *bench) acceptTLS(t *testing.T) {
+	t.Helper()
+	_ = b.listener.SetDeadline(time.Now().Add(10 * time.Second))
+	conn, err := b.listener.AcceptTCP()
 	if err != nil {
 		t.Fatal(err)
 	}
-	tlsConn = tls.Server(conn, serverTrust)
+	tlsConn := tls.Server(conn, b.serverTrust)
+	t.Cleanup(func() { _ = tlsConn.Close() })
+	b.conn = tlsConn
 	r := bufio.NewReader(tlsConn)
-	b.provider = phonePeer{addr: providerAddr, kind: "TLS", read: func() ([]byte, error) {
+	b.provider = phonePeer{addr: b.listener.Addr().(*net.TCPAddr).AddrPort(), kind: "TLS", read: func() ([]byte, error) {
 		_ = tlsConn.SetReadDeadline(time.Now().Add(3 * time.Second))
 		return fixtureReadTLS(r)
 	}, write: func(p []byte) error {
@@ -331,7 +339,14 @@ func startBench(t *testing.T, codec uint8, providerExpiry int, restricted bool, 
 		_, err := tlsConn.Write(p)
 		return err
 	}}
+}
+
+func (b *bench) query(t *testing.T) *sip.Request {
+	t.Helper()
 	reg := b.provider.request(t, sip.REGISTER)
+	if reg.GetHeader("Authorization") != nil || reg.GetHeader("Proxy-Authorization") != nil {
+		t.Fatal("new connection reused credentials before its own challenge")
+	}
 	if reg.Contact() == nil || reg.Contact().Address.User != testExtension || reg.To().Address.User != testExtension || reg.Recipient.User != "" ||
 		reg.Recipient.Host != "provider.test" || reg.To().Address.Host != "provider.test" || reg.GetHeader("Expires").Value() != "0" || reg.Contact().Address.UriParams.GetOr("line", "") == "" {
 		t.Fatal("registration did not use configured AOR and dedicated Contact")
@@ -345,13 +360,17 @@ func startBench(t *testing.T, codec uint8, providerExpiry int, restricted bool, 
 	if reg.GetHeader("Authorization") == nil || reg.GetHeader("Expires").Value() != "0" {
 		t.Fatal("persistent provider flow did not authenticate REGISTER")
 	}
-	b.provider.send(t, testReply(reg, 200, nil, sip.Uri{}))
-	reg = b.provider.request(t, sip.REGISTER)
+	return reg
+}
+
+func (b *bench) bind(t *testing.T, query *sip.Request, providerExpiry int) {
+	t.Helper()
+	b.provider.send(t, testReply(query, 200, nil, sip.Uri{}))
+	reg := b.provider.request(t, sip.REGISTER)
 	if reg.Contact().Address.String() != b.contact.String() || reg.GetHeader("Authorization") == nil || reg.GetHeader("Expires").Value() == "0" {
 		t.Fatal("registration lost the queried Contact or authentication")
 	}
 	b.provider.send(t, grantReply(reg, providerExpiry))
-	return b
 }
 
 func TestPersistentCallsBothDirections(t *testing.T) {
