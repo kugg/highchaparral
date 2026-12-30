@@ -53,6 +53,9 @@ const (
 	callClosed
 	callUnsettled
 	stateFailed
+	reconnecting
+	priorPending
+	recovered
 )
 
 var labels = [...]string{
@@ -61,7 +64,7 @@ var labels = [...]string{
 	"provider_binding_invalid", "provider_retry", "provider_authenticated", "flow_lost",
 	"provider_unregistered", "unregister_unconfirmed", "ata_response", "ata_authenticated", "ata_removed",
 	"invite_refused", "inbound_admitted", "outbound_admitted", "media_active", "call_closed",
-	"call_unsettled", "state_write_failed",
+	"call_unsettled", "state_write_failed", "provider_reconnecting", "previous_contact_pending", "provider_recovered",
 }
 
 type leaseStatus struct {

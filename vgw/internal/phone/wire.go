@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"strings"
@@ -181,19 +182,26 @@ func openWire(ctx context.Context, bind, peer netip.AddrPort, trust *tls.Config,
 		// ClientRequestConnection opens and verifies TLS but sends no SIP.
 		setup := w.request(sip.OPTIONS, w.peerURI(logicalPeer, peer.Addr().String()), logicalPeer, nil)
 		if conn, err = ua.TransportLayer().ClientRequestConnection(ctx, setup); err != nil {
-			return nil, errFlow
+			// Only transport failures are retryable. In particular a failed
+			// certificate or VerifyConnection pin check must be terminal.
+			var op *net.OpError
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+				(errors.As(err, &op) && (op.Op == "dial" || op.Op == "read" || op.Op == "write")) {
+				return nil, errFlow
+			}
+			return nil, errBinding
 		}
 		tcp, ok := conn.(*sip.TCPConnection)
 		if !ok || tcp.RemoteAddr().String() != peer.String() {
-			return nil, errFlow
+			return nil, errBinding
 		}
 		verified, ok := tcp.Conn.(*tls.Conn)
 		if !ok || len(verified.ConnectionState().VerifiedChains) == 0 {
-			return nil, errFlow
+			return nil, errBinding
 		}
 		w.local, err = netip.ParseAddrPort(tcp.LocalAddr().String())
 		if err != nil || w.local.Addr() != bind.Addr() {
-			return nil, errFlow
+			return nil, errBinding
 		}
 	}
 	w.conn.Store(&conn)

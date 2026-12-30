@@ -31,6 +31,33 @@ its own Contact on the same connection at half the grant or 20 seconds,
 whichever comes first. If `registration.active` remains after exit, reconcile
 the account before restarting. Never remove a foreign binding.
 
+### Recovery while the service is running
+
+If the provider closes TLS or stops answering beyond the same-flow retry
+budget, VGW clears provider readiness and keeps the ATA registrar running.
+It closes the failed flow, resolves the registrar again and opens a new TLS
+connection with the configured trust policy. Transient failures back off
+from 2 seconds to 1 minute without an attempt limit. A longer valid SIP
+`Retry-After` takes precedence. Recovery also runs in registration-only mode;
+calls remain disabled in that mode.
+
+Each connection uses a new Contact, Call-ID and authentication exchange.
+VGW keeps the original durable reservation while it waits for an authenticated
+empty contact list. If the previous Contact is still listed, it waits for
+expiry and checks again. A foreign or ambiguous binding, failed trust check,
+permanent rejection or unsettled call stops recovery. A call never moves to
+the replacement connection. Shutdown during an unresolved outage preserves
+`registration.active` for operator reconciliation.
+
+Look for `provider_reconnecting`, optionally `previous_contact_pending`,
+then `provider_recovered` in debug output. The provider confirmation count
+resets on a lost flow. Check for a fresh grant and subsequent renewal on the
+same PID. For a call-enabled line, verify that an external call rings, is
+answered, carries speech both ways for 30 seconds, hangs up and is followed
+by another successful refresh. Ringing alone is insufficient.
+
+### Reading status
+
 `line-status.json` in the runtime directory contains the process PID, update
 time, mode, and separate `provider` and `ata` confirmation counts and expiry
 times (Unix seconds). Check the running PID, a fresh update, and **both**

@@ -251,7 +251,7 @@
     {
       "id": "VGW-LINE-BINDING-001",
       "statement": "Each persistent line requires a current authenticated provider Contact on the registered TLS flow and a separate fixed ATA Digest lease. Registration-only mode cannot initiate or relay calls. Unconfirmed removal requires reconciliation.",
-      "preserves": ["The same handset and provider can renew and unregister without a call."],
+      "preserves": ["The same handset and provider can renew and unregister without a call.", "A transient outage permits a new verified provider flow only after call settlement and authenticated confirmation that no binding remains. The local registrar stays available."],
       "bug_classes": ["unauthenticated-peer", "unsafe-recovery", "credential-exposure"],
       "fences": ["VGW-FENCE-LINE-BINDING", "VGW-FENCE-TLS"]
     },
@@ -268,7 +268,10 @@
       "id": "VGW-FENCE-LINE-BINDING", "kind": "hard", "mechanism": "test", "check": "vgw-line-binding",
       "controls": [
         {"path":"internal/phone/binding_test.go", "selector":"func TestAuthenticatedRegistrationOnly(", "introduced":{"repository":"kugg/highchaparral","ref":"1a709a11396bfa68fd631d09467368f54a390bc9","path":"vgw/internal/phone/binding_test.go"}},
-        {"path":"internal/phone/binding_test.go", "selector":"func TestUnconfirmedRegistrationRemovalPreservesMarker(", "introduced":{"repository":"kugg/highchaparral","ref":"1a709a11396bfa68fd631d09467368f54a390bc9","path":"vgw/internal/phone/binding_test.go"}}
+        {"path":"internal/phone/binding_test.go", "selector":"func TestUnconfirmedRegistrationRemovalPreservesMarker(", "introduced":{"repository":"kugg/highchaparral","ref":"1a709a11396bfa68fd631d09467368f54a390bc9","path":"vgw/internal/phone/binding_test.go"}},
+        {"path":"internal/phone/recovery_test.go", "selector":"func TestReconnectInboundAfterProviderDrop(", "introduced":{"repository":"kugg/highchaparral","ref":"31df7534f657e9e87021c4efe3144280569dba82","path":"vgw/internal/phone/recovery_test.go"}},
+        {"path":"internal/phone/recovery_test.go", "selector":"func TestReconnectStopsOnForeignContactOrRejection(", "introduced":{"repository":"kugg/highchaparral","ref":"31df7534f657e9e87021c4efe3144280569dba82","path":"vgw/internal/phone/recovery_test.go"}},
+        {"path":"internal/phone/recovery_test.go", "selector":"func TestReconnectRefusesUnsettledDialog(", "introduced":{"repository":"kugg/highchaparral","ref":"31df7534f657e9e87021c4efe3144280569dba82","path":"vgw/internal/phone/recovery_test.go"}}
       ]
     },
     {
