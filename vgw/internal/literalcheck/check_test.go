@@ -81,7 +81,8 @@ func TestPolicyRejectsSymlinkAndTrailingJSON(t *testing.T) {
 
 func TestDockerUserAndExposureDriftCannotBypassPolicy(t *testing.T) {
 	root := t.TempDir()
-	path := filepath.Join(root, "Dockerfile.noll")
+	const fixture = "Dockerfile.test"
+	path := filepath.Join(root, fixture)
 	if os.WriteFile(path, []byte("FROM scratch\nUSER nobody\n"), 0600) != nil {
 		t.Fatal("synthetic Dockerfile unavailable")
 	}
@@ -89,8 +90,8 @@ func TestDockerUserAndExposureDriftCannotBypassPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal("synthetic image identity unavailable")
 	}
-	group := Groups(baseline)["Dockerfile.noll"]
-	policy := Policy{Version: 1, Allow: []Rule{{File: "Dockerfile.noll", Count: 1,
+	group := Groups(baseline)[fixture]
+	policy := Policy{Version: 1, Allow: []Rule{{File: fixture, Count: 1,
 		SHA256: group.SHA256, Classification: "default", Reason: "reviewed unprivileged image user"}}}
 	if Check(baseline, policy) != nil {
 		t.Fatal("reviewed nonroot Docker identity refused")

@@ -36,6 +36,23 @@ func TestDevelopmentCredentialShapeRejectsInjectedOrRedirectedFields(t *testing.
 	}
 }
 
+func TestDevelopmentCredentialCheckRequiresExplicitPath(t *testing.T) {
+	t.Setenv("ATA_PROVIDER_TEST_CREDENTIAL_FILE", "")
+	if err := run([]string{"--test-register-check"}, io.Discard); err == nil {
+		t.Fatal("accepted an unspecified development credential")
+	}
+	path := filepath.Join(t.TempDir(), "test-account")
+	if err := os.WriteFile(path, []byte(demoFixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ATA_PROVIDER_TEST_CREDENTIAL_FILE", path)
+	var out strings.Builder
+	if err := run([]string{"--test-register-check"}, &out); err != nil ||
+		out.String() != "VGW_TEST_CREDENTIAL_SHAPE_ACCEPTED_NO_NETWORK\n" {
+		t.Fatal("offline credential check failed or disclosed extra information")
+	}
+}
+
 func TestDevelopmentCredentialRequiresOwnerOnlyRegularFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test-account")
 	if err := os.WriteFile(path, []byte(demoFixture), 0600); err != nil {

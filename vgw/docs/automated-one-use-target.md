@@ -9,11 +9,11 @@ the `hg.eventphone.de` dialplan. Earlier one-use readback returned
 404; an independently authorized Maze call answered/returned
 PCMA but BYE was ambiguous. Do not replay either preserved stage.
 
-`cmd/provider-one-shot` is a **separate Mac standalone diagnostic**,
-not the APU `vgw` service and not WebRTC → Eventphone. The code
-does not contain a real extension number or credential. It reads
-ONLY the existing owner0600, single-linked ignored sibling ATA
-DEMO file; real credentials were withheld. With no flags it is
+`cmd/provider-one-shot` is a **standalone diagnostic**, separate from
+the `vgw` service and WebRTC. The code contains no real extension or
+credential. Set `ATA_PROVIDER_TEST_CREDENTIAL_FILE` to the path of a
+single-linked, owner-only (0600) test file outside the repository.
+There is no default credential path. With no flags the command is
 a dry run. `--check-credentials --test-id announcement` validates
 its fixed shape without network or a private attempt stage.
 `--approve-automated --test-id announcement` requires an operator-

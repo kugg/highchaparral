@@ -32,7 +32,7 @@ hashes, **not** that base commit alone, identify the candidate.
   `go vet ./...`, a cgo-disabled linux/amd64 vgw build, and the default
   `go run ./cmd/vgw` **passed**. The last command is a dry run: no
   credentials, registration or provider packet. No Docker image was
-  built from this candidate and no Noll/APU device was touched.
+  built from this candidate and no production device was touched.
 - Five race-test runs of the candidate office, registration and vgw
   packages passed. The copied workspace has no private credential file;
   the offline `go run ./cmd/vgw --test-register-check` correctly refused
@@ -70,10 +70,10 @@ hashes, **not** that base commit alone, identify the candidate.
    records that origin/nonce/per-caller SIP credentials do not prove a
    separate browser login. `internal/asterisk/ari.go:146-185` pins a
    Basic-auth ARI client to HTTP IPv4 loopback; APU HTTPS REST auth was
-   observed separately, while Noll ARI TLS/WSS is unverified. Test
+   observed separately, while production ARI TLS/WSS is unverified. Test
    spoofed browser/proxy identity, stale or duplicated reservations
    and wrong ARI credentials without exposing the shared office WAN.
-5. **Release scope:** `Dockerfile.noll:1-24` labels this a development
+5. **Release scope:** The original Dockerfile labels this a development
    REGISTER-only image. Missing parent deployment config, persistent
    office INVITE/media/ARI journal, authenticated provider media and
    physical SPA112 behavior remain explicit gates. A source or mock

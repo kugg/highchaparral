@@ -2,8 +2,8 @@
 
 The intended progression is **committed candidate → source/CI gates →
 locally runnable Docker regression → QEMU staging of the same artifact →
-attended Noll production promotion**. This is delivery infrastructure,
-not a claim that today's REGISTER-only `cmd/vgw --serve` is a complete
+attended production promotion**. This is delivery infrastructure,
+not a claim that successful registration establishes a complete
 Eventphone↔browser/SPA112 voice service. No workflow here writes a host
 route/interface/DNS/firewall/VPN or silently contacts a provider.
 
@@ -11,7 +11,7 @@ route/interface/DNS/firewall/VPN or silently contacts a provider.
 
 1. GitHub Actions runs the full Go race suite, synthetic profile/runner
    contracts, the guest helper tests and offline/browser-source checks.
-   It never opens a Docker bridge, boots QEMU or deploys to Noll.
+   It never opens a Docker bridge, boots QEMU or deploys to a live host.
 2. [`../../regression/browser_ari/README.md`](../../regression/browser_ari/README.md)
    gives other contributors a source-only fixture and an explicitly
    invoked one-use Docker `--internal` browser→Asterisk→Go synthetic
@@ -44,16 +44,16 @@ route/interface/DNS/firewall/VPN or silently contacts a provider.
    attestation. The present `qemu_stage.py --test` emits
    `synthetic_browser_ari=passed` only, and explicitly marks
    `full_byok_provider` and `two_way_browser_media` **blocked**.
-   Consequently Noll `--apply` fails closed; it does not pretend that
+   Consequently `--apply` fails closed; it does not pretend that
    installing/registering a binary is an answered, two-way voice
    release. `--apply` will still refuse after a future full attestation
-   until an independently reviewed Noll runtime/rollback contract
+   until an independently reviewed runtime/rollback contract
    is implemented. No production operation is invoked by these tools.
 
 ## Private operator inputs and example commands
 
 Use an external pre-created, owner-0700 directory for release/state
-data. Do **not** use this Git checkout, the office APU, an old QEMU
+data. Do **not** use this Git checkout, a production device, an old QEMU
 disk or the development Eventphone credential file as that directory.
 No artifact/attestation is regenerated over a spent ID.
 
@@ -96,18 +96,18 @@ apply/call. If guest delivery or cleanup is ambiguous, stage phase is
 `test-unknown`; never re-run it with the same ID. Inspect/recover
 exact owned guest resources before discarding a COW overlay.
 
-## Required before Noll can become a real target
+## Requirements for production deployment
 
-The production VGW runtime still only REGISTERs in `--serve`, and the
-local synthetic regression does not exercise the BYOK HTTPS CGI,
+Registration alone does not establish calling. The local synthetic
+regression does not exercise the BYOK HTTPS CGI,
 Eventphone SIP/TLS/Digest/INVITE/BYE, PCMA and browser RTP **in both
-directions**, or SPA112. The QEMU release gate must verify those flows
+directions**, or a real handset. The QEMU release gate must verify those flows
 for the same candidate bytes before `full_byok_provider` and
 `two_way_browser_media` may be marked `passed`. An owner must then
-specify Noll's dedicated NIC/MAC/IP, independently held home provider
+specify the target's dedicated NIC/MAC/IP, independently held provider
 identity, WSS/provider cert trust, listening ports/packet-filter
 implications, current containers, recovery reserve, staged rollback
-and an attended maintenance window. Only a future explicit, reviewed
-Noll deploy operation with those preconditions can replace the
-REGISTER-only release. A mock pass, merge, synthetic attestation or
+and an attended maintenance window. Only an explicit, reviewed deployment
+with those preconditions can replace the installed service.
+A mock pass, merge, synthetic attestation or
 `promote.py --check` alone never authorizes a production apply.

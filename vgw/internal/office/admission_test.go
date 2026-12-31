@@ -63,7 +63,7 @@ func TestOfficeAdmissionRejectsUntrustedSIPAndSDPWithoutConsumingSlot(t *testing
 		{"wrong URI", "9999", "1234", "TLS", syntheticSDP},
 		{"wrong To", "1234", "9999", "TLS", syntheticSDP},
 		{"no TLS", "1234", "1234", "UDP", syntheticSDP},
-		{"wrong media source", "1234", "1234", "TLS", strings.ReplaceAll(syntheticSDP, "c=IN IP4 203.0.113.8", "c=IN IP4 10.47.11.94")},
+		{"wrong media source", "1234", "1234", "TLS", strings.ReplaceAll(syntheticSDP, "c=IN IP4 203.0.113.8", "c=IN IP4 10.0.0.9")},
 		{"second media source", "1234", "1234", "TLS", syntheticSDP + "c=IN IP4 203.0.113.8\r\n"},
 		{"wrong codec", "1234", "1234", "TLS", strings.ReplaceAll(syntheticSDP, "RTP/AVP 8", "RTP/AVP 0")},
 		{"extra codec", "1234", "1234", "TLS", strings.ReplaceAll(syntheticSDP, "RTP/AVP 8", "RTP/AVP 8 0")},
@@ -90,7 +90,7 @@ func TestOfficeAdmissionConstructorForbidsUnpinnedOrPrivateMedia(t *testing.T) {
 		{"12;3", "192.0.2.12", "203.0.113.8"},
 		{"12345", "192.0.2.12", "203.0.113.8"},
 		{"1234", "127.0.0.1", "203.0.113.8"},
-		{"1234", "192.0.2.12", "10.47.11.94"},
+		{"1234", "192.0.2.12", "10.0.0.9"},
 		{"1234", "192.0.2.12", "127.0.0.1"},
 	} {
 		if _, ok := NewAdmission(tc.extension, tc.contact, []net.IP{net.ParseIP(tc.media)}); ok {

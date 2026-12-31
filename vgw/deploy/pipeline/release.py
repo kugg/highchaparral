@@ -3,7 +3,7 @@
 
 Explicit --build requires a clean committed public tree and locally installed
 locked Go/Node dependencies; --verify checks the SAME immutable artifacts
-for local Docker, QEMU staging and later Noll promotion. Never reads an
+for local Docker, QEMU staging and later production promotion. Never reads an
 Eventphone credential, invokes a host network writer or deploys a service.
 Default is dry-run. Artifacts and private build history live outside Git.
 """

@@ -40,5 +40,5 @@ requires a separately checked refresh policy and observed expiry behavior.
 The mock proves only local TLS/digest behavior. It does not establish that
 Eventphone accepts this Contact, expires, digest algorithm, transport reuse,
 incoming INVITE routing, media/NAT, or password. Treat incoming INVITEs on a
-different connection as an open testbench question. Do not read adjacent
-`eventphone_creds` or register externally based on this local test.
+different connection as an open testbench question. Do not read provider
+credentials or register externally based on this local test.

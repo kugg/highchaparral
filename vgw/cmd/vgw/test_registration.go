@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	testRegistrar = "hg.eventphone.de"
-	testFile      = "../../../../ata/webrtc/gateway/eventphone_creds"
-	testStage     = "../../../state/vgw-test-register-once-v1"
+	testRegistrar     = "hg.eventphone.de"
+	testCredentialEnv = "ATA_PROVIDER_TEST_CREDENTIAL_FILE"
+	testStage         = "../../../state/vgw-test-register-once-v1"
 )
 
 type devCredentials struct{ user, password string }
@@ -150,7 +150,7 @@ func reserveTestRegister(dir string) error {
 }
 
 func checkTestRegisterCredentials(out io.Writer) error {
-	if _, err := readDevCredentials(testFile); err != nil {
+	if _, err := readDevCredentials(os.Getenv(testCredentialEnv)); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(out, "VGW_TEST_CREDENTIAL_SHAPE_ACCEPTED_NO_NETWORK")
@@ -195,7 +195,7 @@ func reportTestRegisterStatus(out io.Writer) error {
 }
 
 func runTestRegisterOnce(out io.Writer) error {
-	credentials, err := readDevCredentials(testFile)
+	credentials, err := readDevCredentials(os.Getenv(testCredentialEnv))
 	if err != nil {
 		return err
 	}

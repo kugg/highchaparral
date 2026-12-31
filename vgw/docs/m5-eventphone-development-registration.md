@@ -1,10 +1,11 @@
 # One-use Eventphone development-account registration (2026-11-07)
 
-The operator authorized testing vgw with the ignored ATA-workspace
-`webrtc/gateway/eventphone_creds` file. It is an owner-0600 **development**
-account for `hg.eventphone.de`, not Noll's dedicated office EPVPN account
-or an input to a Docker image. The file was parsed in memory; account,
-password, SIP headers and private paths were not printed or exported.
+The operator authorized testing with a separate **development** account.
+The file was parsed in memory; account, password, SIP headers and private
+paths were not printed or exported. As of 0.2.1, credential checks and
+one-use registration read the file named by `ATA_PROVIDER_TEST_CREDENTIAL_FILE`.
+Set it to a path outside the repository, with a single link and mode 0600.
+Do not pass the password itself or include the file in an image.
 
 The new `cmd/vgw` development-only flags are `--test-register-check`
 (offline shape check), `--test-register-status` (fixed-category local
@@ -41,8 +42,8 @@ proof of a Digest challenge on the live provider, an office-alias
 extension, an inbound INVITE, media, a clean BYE on the earlier
 ambiguous game call, a call-capable gateway, or a SPA112 handset.
 Keep the one-use result immutable; do not re-run the flag, automatically
-redial the historical call or rebuild/deploy the old
-`noll-vgw:register-only-dev-v1` as if it contained the new source. The
+redial the historical call or deploy the old registration-only image
+as if it contained the new source. The
 next source gate is a bounded, persistent office INVITE/media/teardown
 mode with synthetic tests and a separate owner-entered office identity.
 

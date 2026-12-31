@@ -1,9 +1,9 @@
 # Synthetic regression and delivery-source review — 2026-11-10
 
 Scope: this checkout's Asterisk ARI media readiness change, a new
-source-only browser/Asterisk/VGW synthetic fixture, and artifact/QEMU/
-Noll delivery gates. No host Docker network, QEMU VM, real Eventphone
-registration, office device or Noll service was started in this review.
+source-only browser/Asterisk/VGW synthetic fixture, and staging and
+production delivery gates. No host Docker network, QEMU VM, real Eventphone
+registration, physical device or production service was started in this review.
 
 ## Code and input boundaries
 
@@ -48,7 +48,7 @@ registration, office device or Noll service was started in this review.
   Eventphone credential. `qemu_stage.py` accepts only an owner-pinned
   private qcow2/SSH identity and QEMU user networking with restricted
   IPv4 and a loopback SSH forward. `promote.py` compares same-artifact
-  QEMU evidence and **refuses** a synthetic-only promotion or any Noll
+  QEMU evidence and **refuses** a synthetic-only promotion or any production
   apply while the production runtime/rollback contract is absent.
 
 ## Verification and unresolved gates
@@ -73,7 +73,7 @@ and a release artifact requires a committed, clean source tree. The
 separate source-owner twin V26 test passed a *similar* local synthetic
 call but is not evidence for these public candidate bytes. No suitable
 pre-provisioned Debian QEMU qcow2, pinned guest SSH/image bundle or
-Noll owner/NIC/provider-identity/rollback contract was supplied. Asterisk
+production owner/NIC/provider-identity/rollback contract was supplied. Asterisk
 image build dependencies from Debian apt also need a dated package lock
 before claiming a byte-reproducible release. Full BYOK reservation,
 Eventphone SIP/TLS/Digest, two-direction browser RTP and SPA112 are
@@ -93,7 +93,7 @@ ARI **client**, not a new inbound HTTP endpoint. It now reuses the
 existing caller-inventory fence under pinned HTTPS rather than adding
 a sixth direct constructor. Its finite ARI event/JSON bounds,
 synthetic nonce gate and fixed-category output were checked against the
-actual code. The Noll promotion source currently performs no apply and
+actual code. The promotion source currently performs no apply and
 fails closed even if a future full attestation were supplied.
 
 ## Separate source-owner development-account connectivity
@@ -106,7 +106,7 @@ reviewed IPv4; no INVITE, RTP or call was sent. The historical one-use
 attempt was not replayed, credentials were not copied into this checkout,
 and macOS host network parity passed. This result is separate from the
 public QEMU same-artifact/full-provider/media gate and does not unlock
-Noll production promotion.
+production promotion.
 
 Read-only finalization of the older one-use automated announcement
 result also found fixed PASS booleans for REGISTER, answered INVITE,
@@ -114,7 +114,7 @@ PCMA returned from the SDP source, library BYE and Unregister.
 The approved target's **metadata only** was checked; its numeric value,
 provider password, SIP/SDP and audio were never read into the verifier
 or published. No new provider call was made. The unrelated old Maze
-BYE remains ambiguous; integrated browser→Eventphone and Noll
+BYE remains ambiguous; integrated browser→Eventphone and production
 release gates remain blocked, as documented in
 `docs/eventphone-call-evidence.md`.
 
