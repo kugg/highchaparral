@@ -39,8 +39,8 @@ configuration and SSH identity do not belong in this public repository.
   wrong system: those are **guest Asterisk lab-only** RTP ports.
 - The current Go lab listener/ARI adapter explicitly accept numeric
   loopback addresses and cannot be made into a trusted provider-facing
-  service by opening a firewall port. Office WAN is shared; WireGuard is
-  shared fleet administration, not an application trust boundary.
+  service by opening a firewall port. Neither a shared WAN nor an
+  administrative VPN is an application trust boundary.
 - Remaining release controls: verified real-provider TLS/auth and
   codec/media-source policy **through the integrated gateway**, a clean
   integrated BYE (the old game BYE remains ambiguous despite the separate
@@ -49,6 +49,6 @@ configuration and SSH identity do not belong in this public repository.
   DTLS-enabled OpenSSL parity where browser service is required. Do not
   place credentials in logs, code, mock fixtures or external reviews.
 
-Any later port change needs separate review and authorization under
-`/Users/user/devel/ata/AGENTS.md` before touching host or APU networking.
+Any later port change needs separate review and authorization from the
+network owner before changing host or appliance networking.
 Synthetic guest pass is useful evidence, not production deployment approval.

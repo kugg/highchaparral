@@ -28,9 +28,8 @@ import (
 )
 
 const (
-	provider       = "hg.eventphone.de"
-	port           = 5061
-	credentialFile = "../../../../ata/webrtc/gateway/eventphone_creds" // ignored sibling ATA; never publish or copy.
+	provider = "hg.eventphone.de"
+	port     = 5061
 )
 
 type credentials struct{ user, pass string }
@@ -544,11 +543,7 @@ func main() {
 		slog.Info("automated target approved in owner-private one-use stage; no network used")
 		return
 	}
-	credentialPath := credentialFile
-	if configured := os.Getenv("ATA_PROVIDER_TEST_CREDENTIAL_FILE"); configured != "" {
-		credentialPath = configured
-	}
-	creds, err := loadCredentials(credentialPath)
+	creds, err := loadCredentials(os.Getenv("ATA_PROVIDER_TEST_CREDENTIAL_FILE"))
 	if err != nil {
 		slog.Error("provider test refused", "category", "credential-file")
 		os.Exit(2)

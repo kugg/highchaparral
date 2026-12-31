@@ -68,7 +68,7 @@ class AsteriskInputs(unittest.TestCase):
                     asterisk.numeric_only(root, "0.0.0")
                 self.assertEqual(path.read_bytes(), raw)
                 asterisk.numeric_only(root, pin["version"])
-                self.assertIn(b'getenv("NOLL_NUMERIC_ONLY_PJSIP")', path.read_bytes())
+                self.assertIn(b'getenv("VGW_NUMERIC_ONLY_PJSIP")', path.read_bytes())
                 with self.assertRaises(ValueError):
                     asterisk.numeric_only(root, pin["version"])
                 with self.assertRaisesRegex(ValueError, "exact reviewed Asterisk version"):

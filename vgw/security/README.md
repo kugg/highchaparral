@@ -4,10 +4,9 @@ Start with the [VGW threat model](../../security.md) for deployment assumptions,
 
 ## Historical evidence
 
-Historical security assessments, test notes and the Defense Factory source
-snapshot manifest are kept here, separate from the gateway and deployment
-code. The manifest's paths, digests and revision refer to the originally
-reviewed snapshot; moving evidence here does not change those records or
-establish that a current checkout matches the historical snapshot.
+The [historical snapshot manifest](https://github.com/kugg/highchaparral/blob/496544e19e0f2e3bfcd48362ef66b13ff4b79330/vgw/security/DEFENSEFACTORY-SOURCE.json)
+is preserved in Git and omitted from distribution archives. Its paths are
+part of the original evidence digest. Its hashes identify the reviewed
+snapshot, not a current checkout or release.
 
 Active component contracts remain in [claims.json](../claims.json).

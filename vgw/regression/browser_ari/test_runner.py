@@ -13,14 +13,14 @@ class RunnerTests(unittest.TestCase):
         sample = """Routing tables
 Internet:
 Destination Gateway Flags Netif Expire
-default 192.168.1.1 UGScg en0
-10.47.11/24 utun8 USc utun8
+default 192.0.2.1 UGScg en0
+198.51.100/24 utun0 USc utun0
 10.254.251/24 link#9 UC en9
-192.168.1 link#14 UC en0
+192.0.2 link#14 UC en0
 """
         networks = runner.route_networks(sample)
         self.assertTrue(any(net.overlaps(runner.SUBNET) for net in networks))
-        self.assertIn("192.168.1.0/24", [str(net) for net in networks])
+        self.assertIn("192.0.2.0/24", [str(net) for net in networks])
         self.assertFalse(any(net.prefixlen == 0 for net in networks))
         with self.assertRaises(ValueError):
             runner.route_networks("Destination Gateway Flags Netif\n")
@@ -29,15 +29,15 @@ default 192.168.1.1 UGScg en0
         original = """Routing tables
 Internet:
 Destination Gateway Flags Netif Expire
-default 192.168.1.1 UGScg en0
-10.47.11/24 utun8 USc utun8
-192.168.1.13 00:00 UHLWI en0 999
+default 192.0.2.1 UGScg en0
+198.51.100/24 utun0 USc utun0
+192.0.2.50 00:00 UHLWI en0 999
 """
-        changed_neighbor = original.replace("192.168.1.13 00:00 UHLWI en0 999",
-                                             "192.168.1.14 00:01 UHLWI en0 77")
+        changed_neighbor = original.replace("192.0.2.50 00:00 UHLWI en0 999",
+                                             "192.0.2.51 00:01 UHLWI en0 77")
         self.assertEqual(runner.normalized(original, "inet"), runner.normalized(changed_neighbor, "inet"))
         self.assertNotEqual(runner.normalized(original, "inet"),
-                            runner.normalized(original.replace("10.47.11/24", "10.254.251/24"), "inet"))
+                            runner.normalized(original.replace("198.51.100/24", "10.254.251/24"), "inet"))
 
     def test_qemu_guest_proc_routes_catch_private_subnet_overlap(self):
         guest = ("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"

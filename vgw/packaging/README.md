@@ -19,8 +19,8 @@ service definition, and persistent state. `--serve-byok` supports the browser
 BYOK flow; `--serve` maintains registration and can use a separately
 provisioned [persistent call line](../docs/persistent-calling.md). For a service already in use,
 follow its host's update and rollback controller rather than overwriting
-its executable with a package-manager install. The public `.deb` does not
-contain the separate Noll office entry point.
+its executable with a package-manager install. See the [changelog](../CHANGELOG.md)
+for upgrade notes.
 
 ## Verify before installing
 
@@ -142,16 +142,16 @@ python3 -B asterisk.py build --inputs "$inputs" --work "$work" --stage "$stage"
 
 The staged `usr/share/doc/vgw-asterisk/build.json` records actual source
 hashes, requested modules and the optional patch choice. The default and
-scheduled paths do not apply the patch. `--noll-numeric-only` (Docker build
-arg `ASTERISK_TRACK=noll`) is a separate, exact-source build option for the
-existing `NOLL_NUMERIC_ONLY_PJSIP=1` runtime preference; it neither installs
-Noll's runtime nor modifies host DNS.
+scheduled paths do not apply the patch. To build the exact pinned source with
+the numeric-only PJSIP option, use `--numeric-only-pjsip` or the Docker build
+argument `ASTERISK_TRACK=numeric-only`. The patched build requires an explicit
+`VGW_NUMERIC_ONLY_PJSIP=1` at runtime to enable it. This does not change host DNS.
 
 To repin, review the upstream release notes and checksums, update the version
 and SHA-256 together, and check `third-party/versions.mak`. If PJProject or
 Jansson changed, update the affected bundle's version, upstream archive
 commit and checksum in the same change. Recheck the numeric-only source
-anchor and exact source hash before using the Noll option on a new pin.
+anchor and exact source hash before using this option on a new pin.
 Review module changes against the matching runtime. For an OpenWrt update,
 review the signed release sums and update the applicable rootfs and build
 tool pins separately. Re-run the Python contracts, the pinned and current

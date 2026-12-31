@@ -5,8 +5,8 @@ tests a real Chromium SIP/WSS/ICE browser, Asterisk 20.22 ARI media
 attachment, a disposable VGW Go mock that answers locally (no provider
 socket), one browser-initiated BYE, and owned cleanup. It is **not** the
 full BYOK release test: no HTTPS reservation CGI, provider SIP/TLS/Digest,
-two-direction browser RTP evidence, Eventphone credentials, Noll/SPA112,
-office APU or production deployment. See
+two-direction browser RTP evidence, Eventphone credentials, physical
+handset or production deployment. See
 [`../../docs/softphone-twin-e2e-release-plan.md`](../../docs/softphone-twin-e2e-release-plan.md)
 for the gates this narrow regression does not satisfy.
 The same offline-reviewed source is designed to run on macOS Docker Desktop
@@ -43,7 +43,7 @@ It never boots a VM or contacts an external service by itself.
   client sees only a public synthetic ARI leaf, not its private key;
   Basic credentials are sent only after pinned HTTPS trust.
 
-The original [`DEFENSEFACTORY-SOURCE.json`](../../security/DEFENSEFACTORY-SOURCE.json) identifies the older imported
+The [historical manifest](../../security/README.md#historical-evidence) identifies the older imported
 snapshot, not these new regression sources. Do not modify that snapshot's
 provenance or copy private twin state into this checkout.
 

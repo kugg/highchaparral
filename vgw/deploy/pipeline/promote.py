@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Fail-closed artifact/QEMU evidence gate before any Noll production apply.
+"""Fail-closed artifact/QEMU evidence gate before any production apply.
 
 The current synthetic Asterisk/Go browser regression is narrower than full
 Eventphone SIP/TLS and browser bidirectional media. Until those independent
-same-artifact QEMU gates and Noll NIC/identity/rollback contracts exist,
---apply is deliberately refused without touching Noll. Default dry-run.
+same-artifact QEMU gates and site NIC/identity/rollback contracts exist,
+--apply is deliberately refused without touching a host. Default dry-run.
 """
 
 import argparse
@@ -52,7 +52,7 @@ def main() -> int:
     cli.add_argument("--attestation", default="")
     args = cli.parse_args()
     if not args.check and not args.apply:
-        print("DRY_RUN_NOLL_PROMOTION_NO_DEVICE_OR_PROVIDER")
+        print("DRY_RUN_VGW_PROMOTION_NO_DEVICE_OR_PROVIDER")
         return 0
     try:
         root = release.private_root(args.state)
@@ -64,16 +64,14 @@ def main() -> int:
             raise ValueError("staging evidence must be private and absolute")
         check(root, args.artifact, report)
         if args.apply:
-            # No release-capable VGW provider/ARI/media service, Noll NIC
-            # contract or verified production rollback is present in source.
-            # Do not start the existing REGISTER-only --serve on the user's
-            # production host and call it a voice deployment.
-            print("NOLL_APPLY_BLOCKED_PRODUCTION_RUNTIME_NOT_VERIFIED")
+            # A local attestation cannot establish the target's interface,
+            # account ownership or rollback state.
+            print("VGW_APPLY_BLOCKED_PRODUCTION_RUNTIME_NOT_VERIFIED")
             return 2
-        print("NOLL_PROMOTION_EVIDENCE_SAME_ARTIFACT_FULL_GATES_PASS_NO_DEPLOYMENT")
+        print("VGW_PROMOTION_EVIDENCE_SAME_ARTIFACT_FULL_GATES_PASS_NO_DEPLOYMENT")
         return 0
     except (OSError, ValueError, TypeError, KeyError):
-        print("NOLL_PROMOTION_BLOCKED_SOURCE_STAGING_OR_MEDIA")
+        print("VGW_PROMOTION_BLOCKED_SOURCE_STAGING_OR_MEDIA")
         return 2
 
 

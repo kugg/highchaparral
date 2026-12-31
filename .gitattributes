@@ -1,0 +1,3 @@
+# Historical file names are part of the original evidence digest. Keep the
+# manifest intact in Git, outside distribution archives (see vgw/security/).
+/vgw/security/DEFENSEFACTORY-SOURCE.json export-ignore

@@ -21,14 +21,14 @@ This finalization placed **no new call** and did not replay an old stage.
 | Approved automated Network Announcement, 2026-10-25 | One standalone REGISTER → answered INVITE → SDP-source PCMA → library BYE → Unregister, all fixed result booleans true. | **PASS for that one standalone call only.** |
 | VGW development-account connectivity, 2026-11-10 | Fresh separate `vgw` SIP/TLS REGISTER and Unregister; verified TLS 1.3. No INVITE. | PASS for registrar connectivity only. |
 | Browser/Asterisk/Go local mock, source-owner V26 | Real browser answer and browser-initiated BYE; synthetic local 200 and owned ARI cleanup. | PASS for local synthetic path only. |
-| Same-candidate public VGW browser→Eventphone provider call | No full BYOK/provider SIP/TLS and browser two-direction RTP run in QEMU or on Noll. | **BLOCKED / not run.** |
+| Same-candidate public VGW browser→Eventphone provider call | No full BYOK/provider SIP/TLS and browser two-direction RTP run in QEMU or on hardware. | **BLOCKED / not run.** |
 
 The successful announcement result does **not** retroactively repair
 the older Maze BYE, prove a server-side BYE portal receipt, verify
-intelligible speech, connect a browser to Eventphone, or prove Noll/
-SPA112 hardware. The operator's development account is distinct from
-Noll's planned persistent provider identity. `cmd/vgw --serve` remains
-REGISTER-only; the full BYOK/media/CD gates in
+intelligible speech, connect a browser to Eventphone, or prove handset
+operation. The development account is distinct from a persistent line's
+identity. The tested `cmd/vgw --serve` was registration-only;
+the full BYOK/media/CD gates in
 [`softphone-twin-e2e-release-plan.md`](softphone-twin-e2e-release-plan.md)
 are separate. No production deployment or new numeric call target is
 implied by this report.
@@ -47,7 +47,7 @@ python3 -B finalize_evidence.py --verify    # fixed outcome, no network
 The verifier inspects **only** the already-consumed owner-private
 announcement stage. Its source and the previous stages are not copied
 to this checkout; the public result above is the reviewed conclusion.
-Do not invoke `provider-one-shot --run` on a spent target or treat
-`eventphone_creds` as a production secret. The next full call test needs
+Do not invoke `provider-one-shot --run` on a spent target or reuse
+test credentials in production. The next full call test needs
 an independently provisioned call-capable VGW/ARI/media candidate,
 fresh QEMU staging evidence and separate release authorization.

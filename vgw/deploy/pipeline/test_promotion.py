@@ -1,4 +1,4 @@
-"""Offline source/staging/production gates; never contacts Noll."""
+"""Offline source/staging/production gates; never contacts a live host."""
 
 import io
 import tempfile
@@ -33,7 +33,7 @@ class PromotionTests(unittest.TestCase):
                  mock.patch.object(promote.release, "private_root", return_value=root), \
                  mock.patch.object(promote, "check", return_value=None), redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(promote.main(), 2)
-                self.assertIn("NOLL_APPLY_BLOCKED", out.getvalue())
+                self.assertIn("VGW_APPLY_BLOCKED", out.getvalue())
 
 
 if __name__ == "__main__":

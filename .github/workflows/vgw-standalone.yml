@@ -28,7 +28,7 @@ jobs:
         run: |
           python3 -B -m unittest discover -s regression/browser_ari -p 'test_*.py'
           python3 -B regression/browser_ari/runner.py
-      - name: Verify source-only delivery/attestation gates without QEMU or Noll
+      - name: Verify delivery and attestation gates without QEMU or live hosts
         working-directory: vgw
         run: |
           python3 -B -m unittest discover -s deploy/pipeline -p 'test_*.py'

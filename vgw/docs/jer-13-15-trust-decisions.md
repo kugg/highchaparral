@@ -39,7 +39,7 @@ server-side to the one-use nonce/target with expiry. Reject client-
 supplied `X-Forwarded-*` identity unless the trusted proxy first strips
 it and supplies its own authenticated assertion. No such principal is
 verified as deployed here. This browser BYOK question is independent
-of Noll's dedicated SPA112/office extension. Source:
+of a dedicated handset extension. Source:
 `deploy/ansible/SECURITY-VGW-BROWSER-INBOUND.md`,
 `deploy/ansible/SECURITY-VGW-SOFTPHONE.md`,
 `deploy/ansible/VGW-WEBRTC-EVENTPHONE-NEXT.md`.
@@ -55,16 +55,16 @@ not established by those REST results. The current Go ARI client
 deliberately pins HTTP to IPv4 `127.0.0.1`, checks Basic credentials and
 refuses arbitrary host/redirect. The new local Debian/x86 twin proved
 that exact ARI subscription on isolated loopback in two containers,
-not authenticated ARI TLS on Noll. No Noll ARI HTTPS/WSS certificate,
-credential ownership, client pin or exposure has been verified.
+not authenticated ARI TLS in production. No production ARI HTTPS/WSS
+certificate, credential ownership, client pin or exposure was verified.
 
-For colocated Noll containers, keep ARI on a narrowly authenticated
+For colocated containers, keep ARI on a narrowly authenticated
 loopback/private local socket or reviewed local proxy with owner-only
 credentials until the container network backend and its trust policy
-are approved. Direct Noll HTTPS/WSS is an alternative **only after**
+are approved. Direct HTTPS/WSS is an alternative **only after**
 reviewed certificate/CA or explicit leaf pin, Basic-auth negative
 control, WSS upgrade/auth and renewal/rollback evidence. Shared WAN
 or WireGuard reachability is not ARI authorization. Source:
 `deploy/ansible/APU-ARI-BOUNDARY.md`,
 `deploy/ansible/SECURITY-VGW-BROWSER-INBOUND.md`,
-`internal/asterisk/ari.go` and Noll `local-ari-twin.yml` results.
+`internal/asterisk/ari.go` and isolated ARI test results.

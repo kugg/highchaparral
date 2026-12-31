@@ -42,7 +42,7 @@ target-only. The earlier draft JER-13 repair PR remains separate.
   only fixed uppercase categories with timestamp. Stderr remains the
   generic default. An error-file location under `/var/log` must be
   pre-provisioned with appropriate ownership for a nonroot service.
-  `Dockerfile.noll` defaults to `USER nobody`; production can select
+  The development Dockerfile defaults to `USER nobody`; production can select
   a different runtime UID:GID without changing the binary or image.
 
 ## Literal inventory and verification
@@ -78,10 +78,10 @@ unattended security-remediation worker or manual penetration test.
 
 Provider SIP headers/SDP can arrive **before** office admission and
 must be bounded before any log/audit/template/SQL sink. ARI-over-HTTPS/
-WSS on Noll, Eventphone authenticated SRTP, actual browser principal,
+WSS on live hosts, Eventphone authenticated SRTP, actual browser principal,
 full parent-template correspondence, real BYE confirmation and SPA112
 hardware/media remain unverified. The new selected config/log path
 and trusted ancestor logic need independent host-specific ownership
-review before an installation; rootless tests do not prove APU or Noll
+review before an installation; rootless tests do not prove production
 runtime parity. Do not turn a literal-inventory PASS into a voice
 release or a security sign-off.

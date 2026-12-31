@@ -15,9 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /recipe
 COPY asterisk.py asterisk.json asterisk.modules packages.py go-version openwrt.json ./
 ARG ASTERISK_TRACK=pinned
-RUN case "$ASTERISK_TRACK" in current) set -- --follow-upstream ;; pinned|noll) set -- ;; *) exit 2 ;; esac && \
+RUN case "$ASTERISK_TRACK" in current) set -- --follow-upstream ;; pinned|numeric-only) set -- ;; *) exit 2 ;; esac && \
     python3 -B asterisk.py fetch --inputs /inputs "$@"
-RUN --network=none case "$ASTERISK_TRACK" in current) set -- --follow-upstream ;; noll) set -- --noll-numeric-only ;; pinned) set -- ;; *) exit 2 ;; esac && \
+RUN --network=none case "$ASTERISK_TRACK" in current) set -- --follow-upstream ;; numeric-only) set -- --numeric-only-pjsip ;; pinned) set -- ;; *) exit 2 ;; esac && \
     python3 -B asterisk.py build --inputs /inputs --work /work --stage /stage "$@"
 
 FROM runtime AS pbx

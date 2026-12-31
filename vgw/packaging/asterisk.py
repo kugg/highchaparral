@@ -17,11 +17,11 @@ HERE = Path(__file__).resolve().parent
 PIN = json.loads((HERE / "asterisk.json").read_text(encoding="ascii"))
 UPSTREAM = "https://downloads.asterisk.org/pub/telephony/asterisk"
 VERSION = r"[1-9][0-9]{0,2}\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})"
-NUMERIC_OPT = b"NOLL_NUMERIC_ONLY_PJSIP"
+NUMERIC_OPT = b"VGW_NUMERIC_ONLY_PJSIP"
 NUMERIC_ANCHOR = (b"static int system_create_resolver_and_set_nameservers(void *data)\n"
                   b"{\n\tstruct ao2_container *discovered_nameservers;")
 NUMERIC_PATCH = (b"\t/* Numeric-only PJSIP is a runtime opt-in, not a host DNS change. */\n"
-                 b"\tconst char *numeric_only = getenv(\"NOLL_NUMERIC_ONLY_PJSIP\");\n"
+                 b'\tconst char *numeric_only = getenv("' + NUMERIC_OPT + b'");\n'
                  b"\tif (numeric_only && strcmp(numeric_only, \"1\") == 0) {\n"
                  b"\t\treturn 0;\n\t}\n")
 
@@ -135,9 +135,9 @@ def unpack_source(archive, work, top):
     run("tar", "--no-same-owner", "--no-same-permissions", "-xzf", str(archive), "-C", str(work), timeout=120)
 
 
-def build(inputs, work, stage, jobs, follow, noll):
-    if follow and noll:
-        raise ValueError("Noll's numeric-only patch requires the exact reviewed Asterisk version")
+def build(inputs, work, stage, jobs, follow, numeric_only_pjsip):
+    if follow and numeric_only_pjsip:
+        raise ValueError("The numeric-only patch requires the exact reviewed Asterisk version")
     saved = json.loads((inputs / "inputs.json").read_text(encoding="ascii"))
     version, sha = saved["version"], saved["asterisk_sha256"]
     validate_release(version, sha, follow)
@@ -152,7 +152,7 @@ def build(inputs, work, stage, jobs, follow, noll):
     stage.mkdir(mode=0o755)
     unpack_source(archive, work, f"asterisk-{version}")
     source = work / f"asterisk-{version}"
-    if noll:
+    if numeric_only_pjsip:
         numeric_only(source, version)
     run("./configure", "--libdir=/usr/local/lib", "--with-pjproject-bundled", "--with-jansson-bundled",
         "--without-libjwt", f"--with-externals-cache={inputs}", cwd=source, timeout=240)
@@ -175,7 +175,7 @@ def build(inputs, work, stage, jobs, follow, noll):
     if missing:
         raise ValueError("Requested Asterisk modules were not built: " + ", ".join(missing))
     stage_file(stage / "usr/share/doc/vgw-asterisk/build.json", (json.dumps(
-        {**saved, "modules": requested, "noll_numeric_only_opt_in": noll}, sort_keys=True) + "\n").encode("ascii"))
+        {**saved, "modules": requested, "numeric_only_pjsip": numeric_only_pjsip}, sort_keys=True) + "\n").encode("ascii"))
     stage_file(stage / "usr/share/doc/vgw-asterisk/COPYING", (source / "COPYING").read_bytes())
     print(f"Staged Asterisk {version} ({len(requested)} requested modules)")
 
@@ -188,21 +188,21 @@ def main():
     parser.add_argument("--stage", type=Path)
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 2))
     parser.add_argument("--follow-upstream", action="store_true", help="select the current stable patch on the pinned LTS track for a canary")
-    parser.add_argument("--noll-numeric-only", action="store_true", help="build the pinned Noll PJSIP opt-in")
+    parser.add_argument("--numeric-only-pjsip", action="store_true", help="build the pinned numeric-only PJSIP opt-in")
     a = parser.parse_args()
     if a.action == "plan":
         print(f"Plan: Asterisk {PIN['version']}, upstream PJProject/Jansson and {len(modules())} requested modules")
         return
     if not a.inputs or (a.action == "build" and (not a.work or not a.stage or not 1 <= a.jobs <= 16)):
         parser.error("--inputs is required; build also needs fresh --work and --stage and 1–16 jobs")
-    if a.follow_upstream and a.noll_numeric_only:
-        parser.error("Noll's numeric-only patch requires the exact reviewed Asterisk version")
+    if a.follow_upstream and a.numeric_only_pjsip:
+        parser.error("The numeric-only patch requires the exact reviewed Asterisk version")
     os.umask(0o022)
     try:
         if a.action == "fetch":
             download(a.inputs.absolute(), a.follow_upstream)
         else:
-            build(a.inputs.absolute(), a.work.absolute(), a.stage.absolute(), a.jobs, a.follow_upstream, a.noll_numeric_only)
+            build(a.inputs.absolute(), a.work.absolute(), a.stage.absolute(), a.jobs, a.follow_upstream, a.numeric_only_pjsip)
     except (OSError, KeyError, ValueError, tarfile.TarError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"Asterisk recipe failed: {exc}\n")
 

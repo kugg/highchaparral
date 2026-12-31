@@ -45,4 +45,4 @@ server response without placing another call. `go run ./cmd/literalcheck
 --check` and its race test pass; `actionlint` v1.7.7 reports no errors on
 the pinned GitHub workflow. None of this is a real PBX, provider SIP call,
 DTLS media or browser certificate-trust verification. Provider SRTP mode,
-Noll/APU deployment and a physical handset remain separate gates.
+production deployment and a physical handset remain separate gates.
