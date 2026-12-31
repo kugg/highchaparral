@@ -6,7 +6,7 @@
 
 - IPv4 registrar startup no longer waits for an IPv6 DNS response when an IPv4 address is available.
 - Persistent lines (`--serve --call-config`) keep the local handset registrar running during provider outages. VGW resolves the provider again and opens a fresh, verified TLS connection with backoff. It honors `Retry-After` and checks registration ownership before resuming service. Active calls cannot move to the replacement connection.
-- OpenWrt package tests retry interrupted feed downloads without passing partial data to the installer. TLS, signature and checksum failures still stop the build.
+- OpenWrt package tests retry interrupted downloads and temporary feed errors (HTTP 500, 502, 503 and 504) without passing partial data to the installer. TLS, signature and checksum failures still stop the build.
 
 ### Upgrade notes
 

@@ -85,10 +85,11 @@ system packages are resolved from signed distro feeds in both lanes. The Go
 toolchain stays on [`go-version`](go-version); Go/npm dependency changes go
 through the existing Dependabot PRs.
 
-While preparing the disposable OpenWrt runtime, CI retries individual feed
-downloads on `uclient-fetch` network exit 4 after 2 and 4 seconds. It buffers
-`apk`'s stream until a transfer succeeds. TLS, HTTP, signature and checksum
-errors still fail the job. The retry helper is scoped to the image build.
+While preparing the disposable OpenWrt runtime, CI retries an individual
+download after 2 and 4 seconds for a network failure or HTTP 500, 502, 503
+or 504. It buffers `apk`'s stream until a transfer succeeds. Other HTTP
+errors and TLS, signature or checksum failures still fail the job. The
+retry helper is scoped to the image build.
 
 The deployment jobs install the exact package bytes into disposable roots
 with `--network=none`, authenticate loopback Asterisk ARI, and wait for an
