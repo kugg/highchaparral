@@ -57,7 +57,9 @@ func TestLocalCodecPolicy(t *testing.T) {
 		{"lowercase", "pcma", "8\r\na=rtpmap:8 pcma/8000", true},
 		{"wrong law", "pcmu", "8", false},
 		{"remapped", "pcmu", "0\r\na=rtpmap:0 PCMA/8000", false},
-		{"multiple", "pcmu", "0 8", false},
+		{"configured law second", "pcmu", "8 0", true},
+		{"static alternatives", "pcmu", "0 8", true},
+		{"repeated payload", "pcmu", "0 8 0", false},
 		{"redirect", "pcmu", "0\r\nc=IN IP4 192.168.1.3", false},
 		{"wrong duration", "pcmu", "0\r\na=ptime:40", false},
 	} {

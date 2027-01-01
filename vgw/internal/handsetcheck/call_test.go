@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"example.com/ata/voip-gateway/internal/provider"
@@ -14,15 +15,18 @@ type statusFunc func(context.Context) (string, error)
 func (s statusFunc) TargetStatusClass(ctx context.Context) (string, error) { return s(ctx) }
 
 func TestListeningStartsAtAnswerAndDoesNotEndOnInitialTraffic(t *testing.T) {
-	parent, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	synctest.Test(t, checkListeningWindow)
+}
+
+func checkListeningWindow(t *testing.T) {
+	parent, cancel := context.WithTimeout(t.Context(), 4*listenWindow)
 	defer cancel()
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(errReturned)
-	const window = 60 * time.Millisecond
 	handset := statusFunc(func(context.Context) (string, error) { return "up-stasis", nil })
-	result := listen(ctx, stop, handset, provider.Profile{}, window, func(active context.Context, p provider.Profile) (bool, error) {
+	result := listen(ctx, stop, handset, provider.Profile{}, listenWindow, func(active context.Context, p provider.Profile) (bool, error) {
 		select {
-		case <-time.After(2 * window):
+		case <-time.After(2 * listenWindow):
 		case <-active.Done():
 			t.Fatal("listening expired before answer")
 		}
@@ -31,8 +35,8 @@ func TestListeningStartsAtAnswerAndDoesNotEndOnInitialTraffic(t *testing.T) {
 			t.Fatal("owned answer was refused")
 		}
 		<-active.Done()
-		if time.Since(start) < window || context.Cause(active) != errWindow {
-			t.Fatal("active call stopped before its listening window")
+		if time.Since(start) != listenWindow || context.Cause(active) != errWindow {
+			t.Fatal("active call did not use the listening window from answer")
 		}
 		return true, nil
 	})
@@ -42,7 +46,11 @@ func TestListeningStartsAtAnswerAndDoesNotEndOnInitialTraffic(t *testing.T) {
 }
 
 func TestConfirmedPeerEndWhileStatusCheckIsInFlight(t *testing.T) {
-	parent, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	synctest.Test(t, checkPeerEndDuringPoll)
+}
+
+func checkPeerEndDuringPoll(t *testing.T) {
+	parent, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(errReturned)

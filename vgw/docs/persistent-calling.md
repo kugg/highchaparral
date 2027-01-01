@@ -102,6 +102,31 @@ list of up to eight exact numeric numbers. `PROVIDER_MEDIA_IPV4` lists up to fou
 IPv4 addresses, outside the ATA subnet. Both peers must use the negotiated RTP
 source address/port and 20-ms G.711 framing.
 
+### Handset offers
+
+For an initial INVITE from the registered handset, both persistent calling and
+local echo select **only the configured codec**. The offer must include its
+static payload type (0 for PCMU or 8 for PCMA) in one `RTP/AVP` audio stream
+at the fixed handset address. The order of the payloads does not set policy.
+For example, `m=audio 20000 RTP/AVP 8 0 4 101` can be answered with PCMU when
+the line is configured for PCMU, even though PCMA is first.
+
+The handset may also list the other G.711 law, G.723 (4) and one dynamic
+telephone-event payload (96–127). Static mappings are optional. Any supplied
+`rtpmap` must match the payload and 8 kHz mono encoding, e.g. `PCMU/8000` or
+`PCMU/8000/1`. A dynamic payload requires `telephone-event/8000`; its optional
+`fmtp` list may be `0-15` or `0-16`. Alternatives are validated and discarded.
+G.723 audio and RTP telephone events are never negotiated or relayed. Duplicate
+payloads, conflicting mappings, extra streams and non-20-ms packet times are
+rejected. Without a packet-time attribute the same 160-sample frame check
+still applies. VGW sends a single codec and requires a single codec in replies.
+
+On a physical retest, record only the payload classes, whether voice mappings
+used an explicit mono channel, rate and packet-time agreement, response code,
+audio in each direction and hangup. Do not retain SIP, SDP or audio samples.
+
+### Start the calling service
+
 Run as the configured non-root service account. Provision a dedicated owner-0700
 state directory on persistent storage:
 
@@ -136,6 +161,15 @@ registration; they are not proof that the provider or ATA can carry a call.
   `internal/phone`; record physical ATA model, firmware, codec and provider
   profile separately. Real-provider SDES-SRTP compatibility remains unverified.
 
+For a quick handset change, run the offer, echo, two-way audio and teardown
+cases from `vgw/`. They use independent loopback sockets and synthetic accounts.
+
 ```sh
-go test -race -count=1 -timeout=120s ./internal/phone ./internal/serviceconfig ./cmd/vgw
+go test -race -count=1 -run '^Test(HandsetOffer(Scope)?|EchoHandsetOffer|PersistentCallsBothDirections)$' ./internal/direct ./internal/phone
+```
+
+Run the complete package tests before a deployment:
+
+```sh
+go test -race -count=1 -timeout=120s ./internal/direct ./internal/phone ./internal/serviceconfig ./cmd/vgw
 ```

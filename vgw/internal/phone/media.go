@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"example.com/ata/voip-gateway/internal/direct"
 	"example.com/ata/voip-gateway/internal/safesip"
 	"github.com/pion/rtp"
 	"github.com/pion/srtp/v3"
@@ -41,9 +42,21 @@ func rtpmap(codec uint8) string {
 	return "a=rtpmap:8 PCMA/8000"
 }
 
-// checkSDP returns only the approved media fields. The SIP stack and the
-// opposite leg never consume the answer/offer bytes after this check.
+// checkSDP validates an initial INVITE offer. Only a handset can propose a
+// choice of formats; the provider must use the single secure profile.
 func checkSDP(body []byte, codec uint8, secure bool, allowed []netip.Addr) (mediaSpec, bool) {
+	if secure {
+		return checkSingleSDP(body, codec, true, allowed)
+	}
+	if len(allowed) != 1 {
+		return mediaSpec{}, false
+	}
+	peer, ok := direct.HandsetOffer(body, allowed[0], codec)
+	return mediaSpec{peer: peer}, ok
+}
+
+// VGW always offers one codec, so an answer must never add alternatives.
+func checkSingleSDP(body []byte, codec uint8, secure bool, allowed []netip.Addr) (mediaSpec, bool) {
 	var result mediaSpec
 	if len(body) > 2<<10 {
 		return result, false

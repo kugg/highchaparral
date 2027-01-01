@@ -33,7 +33,9 @@ Provider SIP and SDP end at VGW in the account test. VGW issues ARI actions on t
 
 VGW applies one policy to every peer. It does not detect the hardware model. REGISTER requires a separate local password and Digest MD5 with qop auth. VGW issues single-use challenges and limits leases to 60 seconds. Use a unique random password because captured exchanges allow offline guessing.
 
-For echo calls VGW checks the lease, source IP and port, and From user. INVITE has no independent challenge. A spoofed or compromised endpoint could occupy the echo slot. **These checks do not authorize a billable call.** PR #133 accepts PCMA only. [PR #135](https://github.com/kugg/highchaparral/pull/135) adds an explicit PCMU option per listener. Both use a single codec at 20 ms. A device that cannot meet these requirements may fail to register or carry audio.
+For echo calls VGW checks the lease, source IP and port, and From user. INVITE has no independent challenge. A spoofed or compromised endpoint could occupy the echo slot. **These checks do not authorize a billable call.**
+
+Only initial handset offers may include [bounded alternatives](vgw/docs/persistent-calling.md#handset-offers). The echo and persistent listeners validate all mappings against their payload types and select the configured G.711 law at 20 ms. An alternative cannot change the RTP peer or enable another codec. Provider SDP and answers to VGW offers still require one format.
 
 The echo listener filters in-dialog messages before library dispatch, rejects renegotiation and unexpected SDP in ACK, and confines SIP, RTP and RTCP to their approved peer endpoints. Invalid requests must leave the listener available for the next valid call.
 
